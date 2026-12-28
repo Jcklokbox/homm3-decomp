@@ -1,4 +1,5 @@
 #include "prefs.h"
+#include "gamepad.h"
 #include "resourcemanager.h"
 #include "textresource.h"
 #include "terrain.h"
@@ -1748,7 +1749,7 @@ public:
     {
         switch (msg.codeX) {
         case KEYCODE_DELETE:
-            if (platform::isModifierDown(platform::modifierControl))
+            if (platform::isModifierDown(platform::modifierControl) || DeletesFile(msg))
                 return true;
             break;
         case KEYCODE_PERIOD:
@@ -6261,7 +6262,7 @@ void TSingleSelectionWindow::OnChatWindowSlider(i32 newIndex)
 void TSingleSelectionWindow::OnFileMenuSlider(i32 newIndex)
 {
     currentIndex = newIndex;
-    SetCurrentMap(currentMap, true);
+    SetCurrentMap(RowInView(currentMap, currentIndex, g_scenarioListVisibleRows), true);
 }
 
 void TSingleSelectionWindow::OnDurationSlider(i32 newIndex)
