@@ -91,7 +91,7 @@ namespace platform::system {
 // SDL makes the window as large as the display: 1280 x 720 in the hand and
 // 1920 x 1080 in the dock. Its driver has no window without OpenGL.
 const WindowKind kWindow = { SDL_WINDOW_FULLSCREEN | SDL_WINDOW_OPENGL, SDL_SCALEMODE_PIXELART,
-                             FullScreen::ByPlayer };
+                             FullScreen::ByPlayer, ScreenShape::Fixed };
 
 void sleepUntil(std::chrono::steady_clock::time_point moment)
 {
