@@ -34,6 +34,7 @@ use the same setting because fixes can change game state and AI decisions.
 | Hero widgets | Open the [hero screen](../src/Game/hero.cpp) and inspect the first widget access. | Calls `back()` on an empty vector. | Initializes the unused pointer to null. |
 | Town screen | Click Split for a stack in a [town](../src/Game/townmgr.cpp), then click another town. | Reads the stack through a null pointer and crashes. | Cancels the split. |
 | Artifact Merchants | Put one artifact into the third backpack slot and leave the first two empty. Open the [Artifact Merchants](../src/Game/tradpost.cpp) and point at it. | Looks up the wrong slot and crashes, or names and sells another artifact. | Closes the gaps in the backpack when the window opens. The order stays. |
+| Shipyards without water | Build everything with the cheat in a [town](../src/Game/town.cpp) away from water. Leave the town and enter it again, or buy a boat in its [shipyard](../src/Game/townmgr.cpp). | Looks for the boat at square 255, 255, outside the map, and may crash. A boat that is bought is written there. | Shows the shipyard without a boat, and says that none can be built. |
 | Forbidden artifacts | Start a map that forbids every artifact a random draw can give ([GetRandomArtifactId](../src/Game/game.cpp)). | Never stops searching. | Draws from the forbidden artifacts. |
 
 ## Armies and AI
