@@ -135,6 +135,8 @@ add_test(NAME gameplay
           -P "${CMAKE_CURRENT_SOURCE_DIR}/gameplay.cmake")
 set_tests_properties(gameplay PROPERTIES SKIP_REGULAR_EXPRESSION "skipped:" TIMEOUT 3000)
 
+# HOMM3_DIALOG_EFFECTS draws other shadows than these pictures have.
+if(NOT HOMM3_DIALOG_EFFECTS)
 # The scenes of the comparison with the original game (tests/feel), played
 # by the port alone: its pictures against the hashes of those that were the
 # original's, pixel for pixel. A replay has the original's 800 columns.
@@ -155,6 +157,7 @@ add_test(NAME lists
           "--program=$<TARGET_FILE:Heroes3>" "--data=${HOMM3_DATA}"
           "--work=${CMAKE_CURRENT_BINARY_DIR}/lists")
 set_tests_properties(lists PROPERTIES SKIP_REGULAR_EXPRESSION "skipped:" TIMEOUT 600)
+endif()
 
 # Every partial redraw against a complete one, through three fights, a walk,
 # a town, the scrolling of both maps, nine numbered battles, three of them sieges, and the menus in
