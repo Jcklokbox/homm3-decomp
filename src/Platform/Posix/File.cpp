@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,44 +42,90 @@ std::string join(const std::string& directory, const std::string& name)
     return directory + "/" + name;
 }
 
+std::string lowered(const std::string& text)
+{
+    std::string result = text;
+    for (char& value : result)
+        value = static_cast<char>(foldCase(value));
+    return result;
+}
+
+// The names in each folder gone through since rememberFolders(true), by their
+// lower-case spelling. Nothing while folders are not remembered.
+using Names = std::multimap<std::string, std::string>;
+std::optional<std::map<std::string, Names>> g_remembered;
+
+template <class Use>
+void eachName(const std::string& directory, Use use)
+{
+    DIR* listing = opendir(directory.empty() ? "." : directory.c_str());
+    if (!listing)
+        return;
+    while (const dirent* item = readdir(listing))
+        use(item->d_name);
+    closedir(listing);
+}
+
+// The remembered names of directory, which are read the first time.
+const Names& namesIn(const std::string& directory)
+{
+    const auto [folder, isNew] = g_remembered->try_emplace(directory);
+    Names& names = folder->second;
+    if (isNew)
+        eachName(directory, [&](const char* entry) { names.emplace(lowered(entry), entry); });
+    return names;
+}
+
+// Whether the remembered names of directory answer for name without a question
+// to the host. A host can take two spellings of an accented letter for one
+// name, and may not list a folder that it opens files in.
+bool answersFor(const std::string& directory, const std::string& name)
+{
+    return g_remembered && !directory.empty() && !namesIn(directory).empty()
+        && std::none_of(name.begin(), name.end(), [](char value) { return value & 0x80; });
+}
+
+// The entries of directory that are spelled like name, the case aside.
+std::vector<std::string> entriesLike(const std::string& directory, const std::string& name)
+{
+    std::vector<std::string> entries;
+    if (!g_remembered) {
+        eachName(directory, [&](const char* entry) {
+            if (compareIgnoringCase(name.c_str(), entry) == 0)
+                entries.push_back(entry);
+        });
+        return entries;
+    }
+    const auto [first, last] = namesIn(directory).equal_range(lowered(name));
+    for (auto at = first; at != last; ++at)
+        entries.push_back(at->second);
+    return entries;
+}
+
 enum class Match { Found, Missing, Ambiguous };
 
 // Names the entry that directory lists under name. The exact spelling
 // wins; otherwise exactly one entry may differ in case.
 Match listedEntry(const std::string& directory, const std::string& name, std::string& entry)
 {
-    DIR* listing = opendir(directory.empty() ? "." : directory.c_str());
-    if (!listing)
-        return Match::Missing;
-    i32 matches = 0;
-    bool exact = false;
-    std::string match;
-    while (const dirent* item = readdir(listing)) {
-        if (name == item->d_name)
-            exact = true;
-        else if (compareIgnoringCase(name.c_str(), item->d_name) == 0) {
-            match = item->d_name;
-            ++matches;
-        }
-    }
-    closedir(listing);
-    if (exact) {
+    const std::vector<std::string> entries = entriesLike(directory, name);
+    if (std::find(entries.begin(), entries.end(), name) != entries.end()) {
         entry = name;
         return Match::Found;
     }
-    if (matches > 1)
-        return Match::Ambiguous;
-    if (matches == 0)
+    if (entries.empty())
         return Match::Missing;
-    entry = match;
+    if (entries.size() > 1)
+        return Match::Ambiguous;
+    entry = entries.front();
     return Match::Found;
 }
 
 // Names the entry of directory that is spelled like name. A name that
-// opens as it is needs no listing.
+// opens as it is needs no listing, and a remembered folder no question.
 Match findEntry(const std::string& directory, const std::string& name, std::string& entry)
 {
-    if (exists(join(directory, name))) {
+    if (!answersFor(directory, name) && exists(join(directory, name))) {
         entry = name;
         return Match::Found;
     }
@@ -267,14 +314,6 @@ std::optional<std::string> spellForReading(const Parsed& parsed)
     return std::nullopt;
 }
 
-std::string lowered(const std::string& text)
-{
-    std::string result = text;
-    for (char& value : result)
-        value = static_cast<char>(foldCase(value));
-    return result;
-}
-
 bool wildcard(const char* pattern, const char* name)
 {
     if (*pattern == '\0')
@@ -316,6 +355,16 @@ void reportUnwritten(const std::string& file)
 }
 
 const char platform::files::kGameFolder[] = "C:\\HEROES3";
+
+void platform::files::rememberFolders(bool remember)
+{
+    static i32 depth = 0;
+    depth += remember ? 1 : -1;
+    if (!depth)
+        g_remembered.reset();
+    else if (!g_remembered)
+        g_remembered.emplace();
+}
 
 std::string platform::files::currentFolder()
 {
@@ -527,6 +576,23 @@ gzFile platform::openGzFile(const char* path, const char* mode)
     if (!file)
         reportUnwritten(written);
     return file;
+}
+
+gzFile platform::openGzFile(const char* path, FileStart* start)
+{
+    const FileHandle file = openForReading(path);
+    if (file == noFile)
+        return nullptr;
+    const i32 descriptor = files::descriptor(file);
+    getFileTime(file, &start->changed);
+    const ssize_t count = pread(descriptor, start->bytes, sizeof(start->bytes), 0);
+    start->count = count > 0 ? static_cast<u32>(count) : 0;
+    const i32 own = dup(descriptor);
+    closeFile(file);
+    gzFile opened = own < 0 ? nullptr : gzdopen(own, "rb");
+    if (!opened && own >= 0)
+        close(own);
+    return opened;
 }
 
 // Under a replay every file is as old as the replay's day, so that the
