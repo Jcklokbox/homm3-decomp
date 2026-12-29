@@ -55,7 +55,7 @@ private:
     std::string Text;
     // Optional native sprite slicing; ordinary retail buttons stay unchanged.
     i32 m_skinEdgeX = 0, m_skinEdgeY = 0;
-    bool m_skinFitted = false, m_keyboardFocus = false;
+    bool m_skinFitted = false, m_skinWhole = false, m_keyboardFocus = false;
 
 public:
     button();
@@ -69,7 +69,8 @@ public:
     i32 Deselect(message& msg);
 
     void set_disabled_frame(i32 frame);
-    void SetFittedSkin(i32 edgeX, i32 edgeY) { m_skinFitted = true; m_skinEdgeX = edgeX; m_skinEdgeY = edgeY; }
+    void SetFittedSkin(i32 edgeX, i32 edgeY) { m_skinFitted = true; m_skinWhole = false; m_skinEdgeX = edgeX; m_skinEdgeY = edgeY; }
+    void SetWholeSkin() { m_skinFitted = true; m_skinWhole = true; }
     bool SetChoiceVisual(bool chosen, bool keyboardFocus);
     bool HasFittedSkin() const { return m_skinFitted; }
 

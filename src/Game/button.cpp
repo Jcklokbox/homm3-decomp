@@ -3,6 +3,7 @@
 #include "bitmap16.h"
 #include "border.h"
 #include "nativeskin.h"
+#include "nativesprite.h"
 #include "inputmgr.h"
 #include "global.h"
 #include "kb.h"
@@ -324,12 +325,17 @@ void button::Draw() const
                                   screen, dx, dy, false);
         return;
     }
-    nativeskin::forEachSlice({0,0,buttonIcon->GetWidth(),buttonIcon->GetHeight()},
-        {dx,dy,width,height}, m_skinEdgeX, m_skinEdgeY,
-        [&](nativeskin::Rect src, nativeskin::Rect dst) {
-            buttonIcon->DrawInterface(frame, src.x, src.y, src.width, src.height,
-                                      screen, dst.x, dst.y, false);
-        });
+    if (m_skinWhole) {
+        if (!nativesprite::drawWhole(buttonIcon,frame,screen,{dx,dy,width,height}))
+            return;
+    } else {
+        nativeskin::forEachSlice({0,0,buttonIcon->GetWidth(),buttonIcon->GetHeight()},
+            {dx,dy,width,height}, m_skinEdgeX, m_skinEdgeY,
+            [&](nativeskin::Rect src, nativeskin::Rect dst) {
+                buttonIcon->DrawInterface(frame, src.x, src.y, src.width, src.height,
+                                          screen, dst.x, dst.y, false);
+            });
+    }
     // Native selection outline for a sprite with no highlighted frame.
     // Keyboard-only focus uses an inset outline, distinct from a choice.
     const u16 outline = gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR];

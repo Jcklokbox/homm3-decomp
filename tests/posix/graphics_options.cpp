@@ -118,7 +118,7 @@ void combatLayout()
         check(footer.reset.x==footer.actions[3].x && footer.reset.y+footer.reset.height+9==footer.actions[3].y,
               "reset anchored above rightmost action");
     }
-    for(int canvas:{800,960,1060}) for(int height:{600,641}) {
+    for(int canvas:{800,960,1060}) for(int height:{600,643}) {
         const int margin=(canvas-800)/2;
         const Rect physical{c::x+margin,c::y,c::width,c::height};
         check(inside(physical,{0,0,canvas,height}),"native options fits both canvas heights and all widths");

@@ -9,6 +9,7 @@
 #include "battlequeue.h"
 #include "queuecard.h"
 #include "combatstyle.h"
+#include "nativecombatframe.h"
 #include "nativebitmap.h"
 #include "language.h"
 #include "bitmap16.h"
@@ -40,46 +41,17 @@ combatstyle::Theme combatTheme()
 {
     return combatstyle::fromSelection(gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
 }
-void frameLayer(Bitmap16Bit* screen,uilayout::Rect box,u16 color,bool top)
-{
-    if(box.width<2 || box.height<2) return;
-    if(top) screen->FrameRect(box.x,box.y,box.width,box.height,color);
-    else {
-        screen->FillRect(box.x,box.y,1,box.height,color);
-        screen->FillRect(box.x+box.width-1,box.y,1,box.height,color);
-        screen->FillRect(box.x,box.y+box.height-1,box.width,1,color);
-    }
-}
 void battleFrame(Bitmap16Bit* screen,uilayout::Rect box,bool selected=false,i32 depth=1,bool top=true)
 {
-    if (box.width<2 || box.height<2) return;
-    const auto theme=combatTheme();
-    const auto inner=[&](uilayout::Rect r) {
-        return uilayout::inset(r,{1,top?1:0,1,1});
-    };
-    if (depth>1) {
-        frameLayer(screen,box,theme.outline,top);
-        box=inner(box);
-    }
-    frameLayer(screen,box,selected?theme.selected:theme.gold,top);
-    if (depth>2) frameLayer(screen,inner(box),theme.shadow,top);
+    combatstyle::drawFrame(screen,box,combatTheme(),selected,depth,top);
 }
 uilayout::Rect widgetRect(const widget& item)
 {
     return {item.parentWindow->x+item.x,item.parentWindow->y+item.y,item.width,item.height};
 }
 
-// Behavior and all native sprite states are inherited intact. Only the
-// outer trim is drawn afterwards, including on a disabled sprite.
-class TCombatSkinButton : public button {
-public:
-    using button::button;
-    void Draw() const override {
-        button::Draw();
-        if (status&WIDGET_DRAWN)
-            battleFrame(gpWindowManager->screenBitmap,widgetRect(*this));
-    }
-};
+// Original buttons render their complete native normal/pressed/disabled
+// frame. Do not paint a flat gold outline over the native bevel.
 class TCombatSkinLog : public bitmapBackedTextWidget {
 public:
     using bitmapBackedTextWidget::bitmapBackedTextWidget;
@@ -131,9 +103,9 @@ public:
         Bitmap16Bit* screen=gpWindowManager->screenBitmap;
         const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
         drawFittedNativeBitmap(leather,screen,dst,0,0);
-        // The approved reference's outer trim runs down both sides and
-        // below the groups; the card and group tops align with the field.
-        battleFrame(screen,{dst.x,dst.y,dst.width,dst.height},false,3,false);
+        // Draw an enclosing top rail in its own reserved band. It must
+        // survive full or partial foreground repaint, not overlap cards.
+        battleFrame(screen,{dst.x,dst.y,dst.width,dst.height},false,3,true);
         const auto bar=queuecard::extendedLayout({dst.x,dst.y,dst.width,dst.height});
         battleFrame(screen,bar.leftGroup,false,2);
         battleFrame(screen,bar.rightGroup,false,2);
@@ -156,8 +128,10 @@ void placeNativeControl(button* item,queuecard::Rect r,bool exact)
         uilayout::Align::Center,uilayout::Align::Center);
     item->width=actual.width;
     item->height=actual.height;
-    if (item->width!=item->GetRealWidth() || item->height!=item->GetRealHeight())
-        item->SetFittedSkin(3,3);
+    // A DEF button frame contains the raised/shadowed bevel and unique
+    // artwork. Scaling the full frame preserves the native press state;
+    // nine-slice would duplicate a prefix or crop the icon body.
+    item->SetWholeSkin();
     item->x=actual.x;
     item->y=actual.y-COMBAT_AREA_HEIGHT;
 }
@@ -165,9 +139,7 @@ void placeNativeControl(button* item,queuecard::Rect r,bool exact)
 button* combatButton(queuecard::Rect r,i32 id,const char* def,bool extended,
                      i32 normal=button::eButtonNormal,i32 pressed=button::eButtonSelected,i32 hotkey=0)
 {
-    button* item = extended
-        ? static_cast<button*>(new TCombatSkinButton(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey))
-        : new button(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey);
+    auto* item=new button(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey);
     if (extended) placeNativeControl(item,r,id!=TCombatWindow::COMBAT_PLACEMENT_NEXT_ID
         && id!=TCombatWindow::COMBAT_END_PLACEMENT_ID);
     return item;

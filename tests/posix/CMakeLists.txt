@@ -182,6 +182,11 @@ add_executable(homm3_text_tests text.cpp)
 homm3_game_cpp(homm3_text_tests)
 target_link_libraries(homm3_text_tests PRIVATE ResourceManager zlib)
 add_test(NAME text COMMAND homm3_text_tests)
+add_executable(homm3_native_combat_skin_tests native_combat_skin.cpp)
+homm3_game_cpp(homm3_native_combat_skin_tests)
+target_link_libraries(homm3_native_combat_skin_tests PRIVATE ResourceManager zlib)
+add_test(NAME native_combat_skin COMMAND homm3_native_combat_skin_tests)
+
 
 # Every string the game shows is behind a code, and the tools of the
 # languages catch what they are for (docs/localization.md).
