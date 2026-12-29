@@ -1,6 +1,8 @@
 #include "button.h"
 
 #include "bitmap16.h"
+#include "border.h"
+#include "nativeskin.h"
 #include "inputmgr.h"
 #include "global.h"
 #include "kb.h"
@@ -264,38 +266,77 @@ i32 button::Deselect(message& msg)
 // Report the sprite dimensions. The mouse tests in Main use the widget box.
 i32 button::GetRealWidth() const
 {
-    return buttonIcon->GetWidth();
+    return m_skinFitted ? width : buttonIcon->GetWidth();
 }
 
 i32 button::GetRealHeight() const
 {
-    return buttonIcon->GetHeight();
+    return m_skinFitted ? height : buttonIcon->GetHeight();
 }
 
 void button::zBufferDraw(u16* zBuffer, i32 id) const
 {
 }
 
-// A selected button suppresses its hover frame. Use frame zero if
-// the sprite has no frame for the requested state.
+// A persistent choice uses the stock highlighted frame (as in Kingdom
+// Overview). Unlike WIDGET_SELECTED, it does not interfere with mouse tracking.
+bool button::SetChoiceVisual(bool chosen, bool keyboardFocus)
+{
+    const bool changed = ((status & WIDGET_HIGHLIGHTED) != 0) != chosen
+                      || m_keyboardFocus != keyboardFocus;
+    if (chosen)
+        status |= WIDGET_HIGHLIGHTED;
+    else
+        status &= ~WIDGET_HIGHLIGHTED;
+    m_keyboardFocus = keyboardFocus;
+    return changed;
+}
+
+// A pressed button suppresses its highlighted frame. The fitted path reads
+// the original sprite frames and palette, with no generated skin colors.
 void button::Draw() const
 {
     if (!(status & WIDGET_DRAWN))
         return;
     i32 frame = normalFrame;
     i32 frameCount = buttonIcon->GetNumFrames();
-    if ((status & WIDGET_HIGHLIGHTED) && !(status & WIDGET_SELECTED))
+    const bool highlighted = (status & WIDGET_HIGHLIGHTED) && !(status & WIDGET_SELECTED);
+    const bool enabled = !(status & (WIDGET_DIMMED | WIDGET_DISABLED));
+    if (highlighted && (!m_skinFitted || enabled))
         frame = m_highlightedFrame;
-    else if ((status & WIDGET_DIMMED) || (status & WIDGET_DISABLED))
+    else if (!enabled)
         frame = disabled_frame;
     else if (status & WIDGET_SELECTED)
         frame = selectedFrame;
-    if (frame >= frameCount)
+    const bool missingHighlight = m_skinFitted && highlighted && enabled
+                               && (frame < 0 || frame >= frameCount);
+    if (m_skinFitted) {
+        frame = nativeskin::frameOrDefault(frame, normalFrame, frameCount);
+        if (frame < 0)
+            return;
+    } else if (frame >= frameCount) {
         frame = 0;
-    buttonIcon->DrawInterface(frame, 0, 0, buttonIcon->GetWidth(), buttonIcon->GetHeight(),
-                              gpWindowManager->screenBitmap,
-                              parentWindow->x + x, parentWindow->y + y,
-                              false);
+    }
+    Bitmap16Bit* screen = gpWindowManager->screenBitmap;
+    const i32 dx = parentWindow->x + x, dy = parentWindow->y + y;
+    if (!m_skinFitted) {
+        buttonIcon->DrawInterface(frame, 0, 0, buttonIcon->GetWidth(), buttonIcon->GetHeight(),
+                                  screen, dx, dy, false);
+        return;
+    }
+    nativeskin::forEachSlice({0,0,buttonIcon->GetWidth(),buttonIcon->GetHeight()},
+        {dx,dy,width,height}, m_skinEdgeX, m_skinEdgeY,
+        [&](nativeskin::Rect src, nativeskin::Rect dst) {
+            buttonIcon->DrawInterface(frame, src.x, src.y, src.width, src.height,
+                                      screen, dst.x, dst.y, false);
+        });
+    // Native selection outline for a sprite with no highlighted frame.
+    // Keyboard-only focus uses an inset outline, distinct from a choice.
+    const u16 outline = gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR];
+    if (missingHighlight)
+        screen->FrameRect(dx, dy, width, height, outline);
+    if (m_keyboardFocus && enabled && width > 8 && height > 8)
+        screen->FrameRect(dx+3, dy+3, width-6, height-6, outline);
 }
 
 // Draw already selects the dimmed frame.
@@ -332,7 +373,15 @@ textButton::textButton(i32 x, i32 y, i32 w, i32 h, i32 id, const char* image, co
 
 textButton::~textButton()
 {
+    ResourceManager::Dispose(m_fitFont);
     ResourceManager::Dispose(Font);
+}
+
+void textButton::SetFittedTextSkin(i32 edgeX, i32 edgeY, const char* fallbackFont)
+{
+    SetFittedSkin(edgeX, edgeY);
+    ResourceManager::Dispose(m_fitFont);
+    m_fitFont = ResourceManager::GetFont(fallbackFont);
 }
 
 // Each label starts at the size that the ones before it need.
@@ -351,6 +400,27 @@ void textButton::Draw() const
     button::Draw();
     bool dimmed = (status & WIDGET_DIMMED) || (status & WIDGET_DISABLED);
     font& size = m_arrowButtons ? m_arrowButtons->size(*Font) : *Font;
+    if (HasFittedSkin()) {
+        // Keep the existing caption colors, press offset and native fonts.
+        // Use the actual font metrics to avoid silently losing a whole line.
+        const i32 dx = parentWindow->x + x, dy = parentWindow->y + y;
+        const bool pressed = (status & WIDGET_SELECTED) != 0;
+        const auto caption = nativeskin::captionRect({dx,dy,width,height}, pressed,
+                                                   5, height < 24 ? 1 : 2);
+        font* fitting = &size;
+        if (m_fitFont && !nativeskin::fitsCaption(size.LongestLineWidth(Text.c_str()), size.fs.height, caption))
+            fitting = m_fitFont;
+        if (!caption.valid())
+            return;
+        // If even the fallback font exceeds the height, leave vertical
+        // centering off so bounded drawing clips rather than dropping it.
+        const u32 justification = font::CENTER_JUSTIFIED
+            | (fitting->fs.height <= caption.height ? font::VERT_CENTER_JUSTIFIED : 0);
+        fitting->DrawBoundedString(Text.c_str(), gpWindowManager->screenBitmap,
+            caption.x, caption.y, caption.width, caption.height,
+            font::TColor(dimmed ? textColor + font::DIM_COLOR_OFFSET : textColor), justification);
+        return;
+    }
     size.DrawBoundedString(Text.c_str(), gpWindowManager->screenBitmap,
         (status & WIDGET_SELECTED) ? parentWindow->x + x + 1 : parentWindow->x + x,
         (status & WIDGET_SELECTED) ? parentWindow->y + y : parentWindow->y + y - 1,

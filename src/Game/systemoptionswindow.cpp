@@ -19,6 +19,7 @@
 #include "mainmenu.h"
 #include "message.h"
 #include "misc.h"
+#include "nativeskin.h"
 #include "prefs.h"
 #include "remote.h"
 #include "resourcemanager.h"
@@ -50,133 +51,6 @@ static i32 shownAdventureHelp()
     }
     return -1;
 }
-
-// Reuse the actual dialog leather at runtime. Repeating/cropping its native
-// bitmap keeps the texture scale constant in both the 97-pixel options and
-// the 400-pixel group headings. No additional artwork belongs to the mod.
-static void drawOptionLeather(Bitmap816* leather, Bitmap16Bit* screen,
-                              i32 dx, i32 dy, i32 sx, i32 sy, i32 w, i32 h)
-{
-    const bool drawn = leather && graphicsoptions::forEachLeatherTile(
-        {dx, dy, w, h}, sx, sy, leather->GetWidth(), leather->GetHeight(),
-        [&](graphicsoptions::Rect source, graphicsoptions::Rect destination) {
-            leather->Draw(source.x, source.y, source.width, source.height,
-                          screen, destination.x, destination.y, false);
-        });
-    if (!drawn)
-        screen->FillRect(dx, dy, w, h, static_cast<u16>(RGBto16(72, 49, 31)));
-}
-
-// A plain leather control with the native button's input/click sound and
-// font resources. Its skin is drawn into the exact same rectangle as its hit
-// area, rather than stretching or clipping a scenario-specific DEF sprite.
-// Persistent choice, hover, keyboard focus and native pressed state are
-// independent, so a selected option remains clickable and focusable.
-class TLeatherButton : public button {
-    std::string m_caption;
-    font* m_font;
-    font* m_small;
-    Bitmap816* m_leather;
-    bool m_chosen = false;
-    bool m_hovered = false;
-    bool m_focused = false;
-
-public:
-    TLeatherButton(graphicsoptions::Rect rect, i32 id, const char* caption)
-        : button(), m_caption(caption), m_font(ResourceManager::GetFont("medfont.fnt")),
-          m_small(ResourceManager::GetFont("smalfont.fnt")),
-          m_leather(ResourceManager::GetBitmap816("diboxbck.pcx"))
-    {
-        // The base button supplies mouse tracking, pressed/released messages,
-        // hotkeys and audio. No sprite is needed by our overridden Draw.
-        widget::initialize(rect.x, rect.y, rect.width, rect.height, id, widget::BUTTON);
-    }
-
-    ~TLeatherButton() override
-    {
-        ResourceManager::Dispose(m_font);
-        ResourceManager::Dispose(m_small);
-        ResourceManager::Dispose(m_leather);
-    }
-
-    void SetCaption(const char* caption) { m_caption = caption; }
-
-    bool SetVisual(bool chosen, bool hovered, bool focused)
-    {
-        const bool changed = chosen != m_chosen || hovered != m_hovered || focused != m_focused;
-        m_chosen = chosen;
-        m_hovered = hovered;
-        m_focused = focused;
-        return changed;
-    }
-
-    bool ContainsScreen(i32 sx, i32 sy) const
-    {
-        return graphicsoptions::Rect{x, y, width, height}.contains(sx - parentWindow->x, sy - parentWindow->y);
-    }
-
-    i32 GetRealWidth() const override { return width; }
-    i32 GetRealHeight() const override { return height; }
-
-    i32 Main(message& msg) override
-    {
-        // Generic icon/palette commands belong to sprite-backed buttons;
-        // this control has no sprite on which to perform those operations.
-        if (msg.id == MESSAGE_WIDGET && msg.codeY == id) {
-            switch (msg.codeX) {
-            case WIDGET_SET_TEXT:
-                SetCaption(reinterpret_cast<const char*>(msg.extra));
-                return MESSAGE_DISPATCH_CONSUME;
-            case WIDGET_SET_PALETTE:
-            case WIDGET_SET_ICON_NAME:
-            case WIDGET_SET_PLAYER_PALETTE_COLORS:
-                return MESSAGE_DISPATCH_CONSUME;
-            }
-        }
-        return button::Main(msg);
-    }
-
-    void Draw() const override
-    {
-        if (!(status & WIDGET_DRAWN))
-            return;
-        Bitmap16Bit* screen = gpWindowManager->screenBitmap;
-        const i32 dx = parentWindow->x + x;
-        const i32 dy = parentWindow->y + y;
-        const bool pressed = (status & WIDGET_SELECTED) != 0;
-        const bool disabled = (status & (WIDGET_DISABLED | WIDGET_DIMMED)) != 0;
-        const auto rgb = [](i32 r, i32 g, i32 b) { return static_cast<u16>(RGBto16(r, g, b)); };
-        const u16 edge = rgb(30, 20, 13);
-        const u16 highlight = rgb(143, 109, 73);
-        const u16 selectedEdge = rgb(241, 216, 166);
-        screen->FillRect(dx, dy, width, height, edge);
-        drawOptionLeather(m_leather, screen, dx + 1, dy + 1, x + 1, y + 1, width - 2, height - 2);
-        if (!m_chosen || pressed || disabled)
-            screen->Darken(dx + 1, dy + 1, width - 2, height - 2);
-        if ((!m_chosen && pressed) || disabled)
-            screen->Darken(dx + 1, dy + 1, width - 2, height - 2);
-        if (m_chosen && !disabled) {
-            screen->FrameRect(dx, dy, width, height, selectedEdge);
-            screen->FrameRect(dx + 1, dy + 1, width - 2, height - 2, selectedEdge);
-        } else {
-            screen->FillRect(dx + 1, dy + 1, width - 2, 1, highlight);
-            screen->FillRect(dx + 1, dy + 1, 1, height - 2, highlight);
-            if ((m_focused || m_hovered) && !disabled)
-                screen->FrameRect(dx + 2, dy + 2, width - 4, height - 4, highlight);
-        }
-        if (m_focused && m_chosen && !disabled)
-            screen->FrameRect(dx + 3, dy + 3, width - 6, height - 6, highlight);
-        const graphicsoptions::Rect caption = graphicsoptions::captionRect({dx, dy, width, height}, pressed);
-        font* captionFont = m_font->LongestLineWidth(m_caption.c_str()) <= caption.width
-                         && m_font->fs.height <= caption.height ? m_font : m_small;
-        const font::TColor color = disabled ? font::PRIMARY_DIM
-                                : m_chosen ? font::HEADING
-                                : m_hovered ? font::PRIMARY_HIGHLIGHT : font::PRIMARY;
-        captionFont->DrawBoundedString(m_caption.c_str(), screen,
-            caption.x, caption.y, caption.width, caption.height, color,
-            font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
-    }
-};
 
 namespace {
 
@@ -218,32 +92,34 @@ const char* movieQualityCaption()
     return translated;
 }
 
-class TLeatherHeading : public textWidget {
-    Bitmap816* m_leather;
-public:
-    TLeatherHeading(Rect rect, const char* caption, const char* fontName)
-        : textWidget(rect.x, rect.y, rect.width, rect.height, caption, fontName,
-                     font::HEADING, NO_WIDGET_ID, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED),
-          m_leather(ResourceManager::GetBitmap816("diboxbck.pcx"))
-    {
-        status &= ~WIDGET_ACTIVE;
-    }
+// Both panels use the same native text button as Kingdom Overview. The
+// shared fitting path keeps the original sprite corners, artwork, palette
+// and state frames; it only fills the requested rectangle with source slices.
+textButton* graphicsButton(Rect rect, i32 id, const char* text)
+{
+    auto* item = new textButton(rect.x, rect.y, rect.width, rect.height, id,
+        "OvButn3.def", text, "medfont.fnt", 0, 1, false, 0,
+        widget::BUTTON, font::HEADING);
+    item->SetFittedTextSkin(3, 3, "smalfont.fnt");
+    return item;
+}
 
-    ~TLeatherHeading() override { ResourceManager::Dispose(m_leather); }
-
-    void Draw() const override
-    {
-        if (!(status & WIDGET_DRAWN))
-            return;
-        Bitmap16Bit* screen = gpWindowManager->screenBitmap;
-        const i32 dx = parentWindow->x + x;
-        const i32 dy = parentWindow->y + y;
-        drawOptionLeather(m_leather, screen, dx, dy, x, y, width, height);
-        screen->Darken(dx, dy, width, height);
-        screen->FrameRect(dx, dy, width, height, static_cast<u16>(RGBto16(132, 101, 71)));
-        textWidget::Draw();
+// Original headings are drawn as text over an inset band already painted in
+// SysOpBck.pcx. Use the same unaltered indexed bitmap at runtime, with its
+// native palette and bevel, followed by an ordinary textWidget.
+const char* headingFont(const char* text, const char* requested, Rect rect)
+{
+    const char* choices[] = {requested, "medfont.fnt", "smalfont.fnt", "tiny.fnt"};
+    for (const char* name : choices) {
+        font* candidate = ResourceManager::GetFont(name);
+        bool fit = candidate && nativeskin::fitsCaption(candidate->LongestLineWidth(text),
+            candidate->fs.height, {rect.x,rect.y,rect.width,rect.height});
+        ResourceManager::Dispose(candidate);
+        if (fit)
+            return name;
     }
-};
+    return "tiny.fnt";
+}
 
 // The two rows share exactly one layout and button primitive. The resolution
 // is staged, while the filter previews through the backend's reversible
@@ -253,11 +129,10 @@ class TGraphicsOptionsDialog : public TDialogBox {
     static constexpr i32 choices = optionCount;
     platform::GraphicsFilterPreview& m_preview;
     Selection m_state;
-    TLeatherButton* m_widthOptions[choices] = {};
-    TLeatherButton* m_filterOptions[choices] = {};
+    textButton* m_widthOptions[choices] = {};
+    textButton* m_filterOptions[choices] = {};
     textWidget* m_widthHint = nullptr;
     textWidget* m_filterHint = nullptr;
-    i32 m_hovered = -1;
     bool m_keyboardFocus = false;
     bool m_accepted = false;
     bool m_previewFailed = false;
@@ -266,6 +141,22 @@ class TGraphicsOptionsDialog : public TDialogBox {
     {
         Widgets.push_back(item);
         AddWidget(item, APPEND_PRIORITY);
+    }
+
+    void addHeading(Rect box, Rect native, const char* caption, const char* fontName)
+    {
+        auto* skin = new bitmapBorder(box.x, box.y, box.width, box.height,
+            NO_WIDGET_ID, "SysOpBck.pcx", widget::BITMAP_BORDER);
+        skin->SetFittedSource(native.x, native.y, native.width, native.height, 2, 2);
+        skin->status &= ~widget::WIDGET_ACTIVE;
+        add(skin);
+        auto* label = new textWidget(box.x, box.y, box.width, box.height, caption,
+            headingFont(caption, fontName, box), font::HEADING, NO_WIDGET_ID,
+            font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
+        if (label->Font->fs.height > box.height)
+            label->Justify = font::CENTER_JUSTIFIED;
+        label->status &= ~widget::WIDGET_ACTIVE;
+        add(label);
     }
 
     textWidget* addHint(Rect rect, const char* text)
@@ -315,10 +206,10 @@ class TGraphicsOptionsDialog : public TDialogBox {
     {
         bool changed = false;
         for (i32 index = 0; index < choices; ++index) {
-            changed |= m_widthOptions[index]->SetVisual(m_state.selected(true, index),
-                m_hovered == optionId(true, index), m_keyboardFocus && m_state.focused(true, index));
-            changed |= m_filterOptions[index]->SetVisual(m_state.selected(false, index),
-                m_hovered == optionId(false, index), m_keyboardFocus && m_state.focused(false, index));
+            changed |= m_widthOptions[index]->SetChoiceVisual(m_state.selected(true, index),
+                m_keyboardFocus && m_state.focused(true, index));
+            changed |= m_filterOptions[index]->SetChoiceVisual(m_state.selected(false, index),
+                m_keyboardFocus && m_state.focused(false, index));
         }
         return changed;
     }
@@ -381,8 +272,11 @@ public:
         m_state.focusWidth = HOMM3_WIDE_SCREEN;
         m_state.focusIndex = m_state.focusWidth ? m_state.widthIndex : m_state.filterIndex;
 
-        add(new TLeatherHeading(title, language::Tr("graphics.title"), "bigfont.fnt"));
-        add(new TLeatherHeading(widthHeader, language::Tr("graphics.width.title"), "medfont.fnt"));
+        // The bitmap bands include the thin border just outside the
+        // original System Options text rectangles (26,19,432,28 and
+        // 26,56,193,20). Crop that border too, not the empty text box.
+        addHeading(title, titleCrop, language::Tr("graphics.title"), "bigfont.fnt");
+        addHeading(widthHeader, sectionCrop, language::Tr("graphics.width.title"), "medfont.fnt");
         for (i32 index = 0; index < choices; ++index) {
             char label[64];
             const char* caption = language::Tr("graphics.width.auto");
@@ -391,16 +285,16 @@ public:
                                      widthChoices[index], SCREEN_HEIGHT);
                 caption = label;
             }
-            m_widthOptions[index] = new TLeatherButton(optionRect(true, index), optionId(true, index), caption);
+            m_widthOptions[index] = graphicsButton(optionRect(true, index), optionId(true, index), caption);
             add(m_widthOptions[index]);
             if (!HOMM3_WIDE_SCREEN)
                 m_widthOptions[index]->enable(false);
         }
         m_widthHint = addHint(widthHint, "");
 
-        add(new TLeatherHeading(filterHeader, language::Tr("graphics.scaling.title"), "medfont.fnt"));
+        addHeading(filterHeader, sectionCrop, language::Tr("graphics.scaling.title"), "medfont.fnt");
         for (i32 index = 0; index < choices; ++index) {
-            m_filterOptions[index] = new TLeatherButton(optionRect(false, index), optionId(false, index),
+            m_filterOptions[index] = graphicsButton(optionRect(false, index), optionId(false, index),
                 graphicsFilterName(static_cast<GraphicsFilter>(index)));
             add(m_filterOptions[index]);
             if (!m_preview.active())
@@ -429,15 +323,10 @@ public:
             }
         }
         if (msg.id == MESSAGE_MOUSE_MOVE) {
-            i32 hovered = -1;
-            for (i32 index = 0; index < choices; ++index) {
-                if (m_widthOptions[index]->ContainsScreen(msg.mouseX, msg.mouseY))
-                    hovered = firstWidth + index;
-                if (m_filterOptions[index]->ContainsScreen(msg.mouseX, msg.mouseY))
-                    hovered = firstFilter + index;
-            }
-            if (hovered != m_hovered || m_keyboardFocus) {
-                m_hovered = hovered;
+            // Native mouse behavior: there is no hover color or extra frame.
+            // Only discard the keyboard navigation indication when switching
+            // back to the pointer.
+            if (m_keyboardFocus) {
                 m_keyboardFocus = false;
                 if (refreshSelection())
                     DrawWindow(true);
@@ -637,7 +526,7 @@ TSystemOptionsWindow::TSystemOptionsWindow()
 
     m_graphicsButton = NULL;
     if (platform::graphicsSettingsAvailable()) {
-        m_graphicsButton = new TLeatherButton(graphicsoptions::mainButton, GRAPHICS_ID,
+        m_graphicsButton = graphicsButton(graphicsoptions::mainButton, GRAPHICS_ID,
                                                language::Tr("graphics.menu_button"));
         Widgets.push_back(m_graphicsButton);
     }
@@ -773,7 +662,7 @@ void TSystemOptionsWindow::ShowLanguage()
         m_languageButton->SetText(language::Name(language::Current()));
     m_movieQualityLabel->SetText(movieQualityCaption());
     if (m_graphicsButton)
-        m_graphicsButton->SetCaption(language::Tr("graphics.menu_button"));
+        m_graphicsButton->SetText(language::Tr("graphics.menu_button"));
     ReplaceBackground();
     DrawWindow(false);
     gpWindowManager->UpdateScreen();
@@ -873,12 +762,6 @@ void TSystemOptionsWindow::DoModal()
 // remembers that something changed during the entire dialog.
 i32 TSystemOptionsWindow::WindowHandler(message& msg)
 {
-    if (m_graphicsButton && msg.id == MESSAGE_MOUSE_MOVE
-        && m_graphicsButton->SetVisual(false, m_graphicsButton->ContainsScreen(msg.mouseX, msg.mouseY), false)) {
-        m_graphicsButton->Draw();
-        gpWindowManager->UpdateScreen(x + m_graphicsButton->x, y + m_graphicsButton->y,
-                                       m_graphicsButton->width, m_graphicsButton->height);
-    }
     i32 result = CAdvPopup::WindowHandler(msg);
     if (result)
         return result;

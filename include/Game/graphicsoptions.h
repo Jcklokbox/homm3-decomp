@@ -22,7 +22,6 @@ constexpr i32 contentX = 24;
 constexpr i32 contentWidth = 400;
 constexpr i32 optionWidth = 97;
 constexpr i32 optionGap = 4;
-constexpr i32 captionInset = 5;
 constexpr i32 optionCount = 4;
 constexpr i32 firstWidth = 1010;
 constexpr i32 firstFilter = 1000;
@@ -31,62 +30,27 @@ constexpr bool shouldCommitWidth(bool accepted, i32 before, i32 selected)
 {
     return accepted && before != selected;
 }
-constexpr Rect mainButton = {26,312,193,21};
+constexpr Rect mainButton = {26,310,193,25};
 constexpr Rect title = {24,17,400,27};
-constexpr Rect widthHeader = {24,50,400,19};
-constexpr Rect widthHint = {24,104,400,16};
-constexpr Rect filterHeader = {24,125,400,19};
-constexpr Rect filterHint = {24,179,400,16};
+// Source rectangles of the stock beveled bands in the native SysOpBck.pcx.
+constexpr Rect titleCrop = {25,17,434,30};
+constexpr Rect sectionCrop = {25,54,195,22};
+constexpr Rect widthHeader = {24,48,400,24};
+constexpr Rect widthHint = {24,106,400,16};
+constexpr Rect filterHeader = {24,123,400,24};
+constexpr Rect filterHint = {24,181,400,16};
 constexpr Rect ok = {151,210,64,30};
 constexpr Rect cancel = {233,210,64,30};
 
 constexpr Rect optionRect(bool widthRow, i32 index)
 {
-    return {contentX + (optionWidth + optionGap) * index, widthRow ? 72 : 147,
+    return {contentX + (optionWidth + optionGap) * index, widthRow ? 74 : 149,
             optionWidth, 28};
 }
 
 constexpr i32 optionId(bool widthRow, i32 index)
 {
     return (widthRow ? firstWidth : firstFilter) + index;
-}
-
-// Text and frame drawing share the actual button rectangle. Pressed labels
-// shift by one pixel inside the bevel, without extending beyond the hitbox.
-constexpr Rect captionRect(Rect button, bool pressed)
-{
-    return {button.x + captionInset + (pressed ? 1 : 0),
-            button.y + 2 + (pressed ? 1 : 0),
-            button.width - 2 * captionInset, button.height - 4};
-}
-
-// Tile the game's leather texture without stretching it or touching pixels
-// outside the destination. The callback gets a clipped native source rect
-// and its corresponding destination. Invalid texture size leaves the
-// caller free to fill a plain fallback color.
-template<class DrawTile>
-bool forEachLeatherTile(Rect dst, i32 sx, i32 sy, i32 tileW, i32 tileH,
-                        DrawTile drawTile)
-{
-    if (tileW <= 0 || tileH <= 0 || dst.width <= 0 || dst.height <= 0)
-        return false;
-    auto wrap = [](i32 value, i32 period) {
-        const i32 rest = value % period;
-        return rest < 0 ? rest + period : rest;
-    };
-    for (i32 row = 0; row < dst.height;) {
-        const i32 fromY = wrap(sy + row, tileH);
-        const i32 rows = std::min(dst.height - row, tileH - fromY);
-        for (i32 column = 0; column < dst.width;) {
-            const i32 fromX = wrap(sx + column, tileW);
-            const i32 columns = std::min(dst.width - column, tileW - fromX);
-            drawTile(Rect{fromX,fromY,columns,rows},
-                     Rect{dst.x+column,dst.y+row,columns,rows});
-            column += columns;
-        }
-        row += rows;
-    }
-    return true;
 }
 
 // Keyboard focus is independent from the staged selected value. The caller

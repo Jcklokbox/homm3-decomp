@@ -67,6 +67,11 @@ public:
     void SetPalette(const char* palette_name);
     void SetImage(const char* bitmap_name);
     void SetPlayerPaletteColors(i32 whichPlayer);
+    // Optional runtime subrectangle, fitted into this widget as native slices.
+    void SetFittedSource(i32 sx, i32 sy, i32 sw, i32 sh, i32 edgeX, i32 edgeY);
+private:
+    i32 m_sourceX = 0, m_sourceY = 0, m_sourceWidth = 0, m_sourceHeight = 0;
+    i32 m_edgeX = 0, m_edgeY = 0;
 };
 
 class Bitmap16Bit;

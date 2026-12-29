@@ -2,6 +2,7 @@
 // keyboard/selection state. Proprietary sprite and font appearance is not
 // mocked or claimed verified here.
 #include "Game/graphicsoptions.h"
+#include "Game/nativeskin.h"
 
 #include <array>
 #include <cstdio>
@@ -46,11 +47,18 @@ void layout()
                   "TDialogBox rounds to 64px; approved dimensions must remain exact");
     static_assert(dialogWidth == 448 && dialogHeight == 256);
     static_assert(contentX == 24 && contentWidth == 400);
-    static_assert(title.height==27 && widthHeader.y-title.y-title.height==6,
-                  "bigfont gets a 27px title slot and 6px separation");
+    static_assert(titleCrop.x==25 && titleCrop.y==17 && titleCrop.width==434 && titleCrop.height==30);
+    static_assert(sectionCrop.x==25 && sectionCrop.y==54 && sectionCrop.width==195 && sectionCrop.height==22);
+    static_assert(title.height==27 && widthHeader.y-title.y-title.height==4,
+                  "bigfont gets a 27px title slot and 4px separation");
+    static_assert(widthHeader.height>=24 && filterHeader.height>=24,
+                  "section headings must accommodate a 21–24px medium font");
+    static_assert(widthHeader.y==48 && filterHeader.y==123 &&
+                  widthHint.y==106 && filterHint.y==181);
+    static_assert(optionRect(true,0).y==74 && optionRect(false,0).y==149);
     static_assert(4*optionWidth+3*optionGap == contentWidth);
-    static_assert(mainButton.x == 26 && mainButton.y == 312 &&
-                  mainButton.width == 193 && mainButton.height == 21);
+    static_assert(mainButton.x == 26 && mainButton.y == 310 &&
+                  mainButton.width == 193 && mainButton.height == 25);
     const std::array<Rect,15> controls = {{
         title,widthHeader,optionRect(true,0),optionRect(true,1),
         optionRect(true,2),optionRect(true,3),widthHint,filterHeader,
@@ -95,8 +103,8 @@ void layout()
     check(!overlap(mainButton,movieHigh) && !overlap(mainButton,movieLow)
           && !overlap(mainButton,musicHeader) && !overlap(mainButton,lowerLanguage),
           "main Graphics button lies in the Movie/Music gap, not another hitbox");
-    check(mainButton.y-(movieHigh.y+movieHigh.height)==4 &&
-          musicHeader.y-(mainButton.y+mainButton.height)==6,"approved native spacing");
+    check(mainButton.y-(movieHigh.y+movieHigh.height)==2 &&
+          musicHeader.y-(mainButton.y+mainButton.height)==4,"approved native spacing");
     // Physical wide display positions add the canvas margin; native widget
     // hitboxes remain unchanged in the logical 800×600 game coordinates.
     for (int canvas : {800,960,1060}) {
@@ -115,62 +123,109 @@ void layout()
     }
 }
 
-// Exercise the exact production tile planner on arbitrary original pixel
-// pattern dimensions. Neighboring control pixels stay sentinel; all source
-// and destination bounds are checked, and the texture phase is unchanged.
+// Exercise the actual native nine-slice planner against an independent
+// source-coordinate oracle. Unique source coordinates act as synthetic
+// colors; no interpolated color may be invented nor any guard overwritten.
+constexpr nativeskin::Rect native(Rect r) { return {r.x,r.y,r.width,r.height}; }
+constexpr Rect geom(nativeskin::Rect r) { return {r.x,r.y,r.width,r.height}; }
+
+int expectedAxis(int pixel, int sourceSize, int destinationSize, int edge)
+{
+    edge=std::min(edge,(sourceSize-1)/2);
+    const int left=std::min(edge,(destinationSize+1)/2);
+    const int right=std::min(edge,destinationSize-left);
+    if (pixel<left) return pixel;
+    if (pixel>=destinationSize-right) return sourceSize-destinationSize+pixel;
+    return edge+(pixel-left)%(sourceSize-2*edge);
+}
+
 void skinAndCaption()
 {
-    const std::array<Rect,7> boxes = {{
-        title,widthHeader,filterHeader,mainButton,optionRect(true,0),
-        optionRect(true,3),optionRect(false,1)
+    constexpr std::array<nativeskin::Rect,6> sources = {{
+        {0,0,108,16}, native(titleCrop), native(sectionCrop),
+        {7,3,431,27}, {0,0,1,1}, {9,5,2,4}
     }};
-    for (const auto box : boxes) {
-        for (int pressed : {0,1}) {
-            const Rect caption=captionRect(box,pressed!=0);
-            check(inside(caption,box),"caption in native button for normal/pressed states");
+    const std::array<Rect,9> destinations = {{
+        title,widthHeader,filterHeader,mainButton,optionRect(true,0),
+        optionRect(true,3),optionRect(false,1),{11,13,1,1},{11,13,2,3}
+    }};
+    constexpr int stride=500,height=500;
+    for (const auto src:sources) {
+        for (const auto box:destinations) {
+            for (int edge:{0,2,5,50}) {
+                std::vector<int> surface(stride*height,-1);
+                int operations=0;
+                const auto dst=native(box);
+                const bool success=nativeskin::forEachSlice(src,dst,edge,edge,
+                    [&](nativeskin::Rect source,nativeskin::Rect target) {
+                        ++operations;
+                        check(inside(geom(source),geom(src)),"native slice source bounds");
+                        check(inside(geom(target),box),"native slice destination bounds");
+                        check(source.width==target.width && source.height==target.height,
+                              "native pixels are never stretched");
+                        for (int y=0;y<source.height;++y)
+                            for (int x=0;x<source.width;++x) {
+                                int& pixel=surface[(target.y+y)*stride+target.x+x];
+                                check(pixel==-1,"no duplicate destination pixel");
+                                pixel=(source.y+y)*stride+source.x+x;
+                            }
+                    });
+                check(success && operations>0,"valid slice plan");
+                for (int y=0;y<height;++y)
+                    for (int x=0;x<stride;++x) {
+                        int expected=-1;
+                        if (box.contains(x,y)) {
+                            const int sx=expectedAxis(x-box.x,src.width,box.width,edge);
+                            const int sy=expectedAxis(y-box.y,src.height,box.height,edge);
+                            expected=(src.y+sy)*stride+src.x+sx;
+                        }
+                        check(surface[y*stride+x]==expected,"native border/center phase and outer guards");
+                    }
+            }
+        }
+        // At identical sizes there must be precisely one original draw,
+        // regardless of arbitrary edge parameters.
+        int calls=0;
+        check(nativeskin::forEachSlice(src,{1,2,src.width,src.height},5,4,
+            [&](nativeskin::Rect a,nativeskin::Rect b){
+                ++calls;
+                check(a.x==src.x && a.y==src.y && a.width==src.width &&
+                      a.height==src.height && b.x==1 && b.y==2 &&
+                      b.width==src.width && b.height==src.height,"identical-size native copy");
+            }) && calls==1,"exact native sprite is one operation");
+    }
+    bool called=false;
+    const auto draw=[&](nativeskin::Rect,nativeskin::Rect){called=true;};
+    check(!nativeskin::forEachSlice({-1,0,5,5},{0,0,5,5},2,2,draw) &&
+          !nativeskin::forEachSlice({0,0,0,5},{0,0,5,5},2,2,draw) &&
+          !nativeskin::forEachSlice({0,0,5,5},{0,0,5,5},-1,2,draw) &&
+          !nativeskin::forEachSlice({2147483647,0,1,5},{0,0,5,5},2,2,draw) &&
+          !called,"invalid native dimensions fail before drawing");
+
+    for (const auto box:{mainButton,optionRect(true,0),optionRect(false,3)}) {
+        for (bool pressed:{false,true}) {
+            const auto caption=nativeskin::captionRect(native(box),pressed,5,2);
+            check(inside(geom(caption),box),"normal/pressed caption lies inside hitbox");
             check(caption.x>=box.x+1 && caption.y>=box.y+1 &&
                   caption.x+caption.width<=box.x+box.width-1 &&
                   caption.y+caption.height<=box.y+box.height-1,
-                  "text box never touches outer frame");
-        }
-        // Test the inner one-pixel bevel area used by TLeatherButton as
-        // well as heading-sized surfaces, with a surrounding framebuffer.
-        const Rect inner={box.x+1,box.y+1,box.width-2,box.height-2};
-        constexpr int stride=500,height=500;
-        for (int tileW : {1,7,31,256}) {
-            for (int tileH : {1,13,256}) {
-                for (int origin : {-17,0,251}) {
-                    std::vector<int> surface(stride*height,-1);
-                    const Rect sourceBounds={0,0,tileW,tileH};
-                    const bool success=forEachLeatherTile(inner,origin,origin+3,tileW,tileH,
-                        [&](Rect src,Rect dst) {
-                            check(inside(src,sourceBounds),"leather tile source bounds");
-                            check(inside(dst,inner),"leather tile destination bounds");
-                            check(src.width==dst.width && src.height==dst.height,
-                                  "leather texture is never stretched");
-                            for (int y=0;y<src.height;++y)
-                                for (int x=0;x<src.width;++x) {
-                                    int& pixel=surface[(dst.y+y)*stride+dst.x+x];
-                                    check(pixel==-1,"no duplicate destination drawing");
-                                    pixel=(src.y+y)*tileW+src.x+x;
-                                }
-                        });
-                    check(success,"valid tile dimensions");
-                    auto wrap=[](int v,int period) {return (v%period+period)%period;};
-                    for (int y=0;y<height;++y)
-                        for (int x=0;x<stride;++x) {
-                            const int expected=inner.contains(x,y)
-                                ?wrap(origin+3+y-inner.y,tileH)*tileW+
-                                 wrap(origin+x-inner.x,tileW):-1;
-                            check(surface[y*stride+x]==expected,"skin phase, full coverage and outer guards");
-                        }
-                }
-            }
+                  "caption never touches outer bevel");
+            check(nativeskin::fitsCaption(caption.width,caption.height,caption),
+                  "font exact width/height fits");
+            check(!nativeskin::fitsCaption(caption.width+1,caption.height,caption) &&
+                  !nativeskin::fitsCaption(caption.width,caption.height+1,caption),
+                  "oversized measured font triggers fallback");
         }
     }
-    bool called=false;
-    check(!forEachLeatherTile(mainButton,0,0,0,256,
-        [&](Rect,Rect) {called=true;}) && !called,"invalid texture does not draw");
+    // Stock two-frame asset has no disabled or highlighted frames.
+    // Fit must fall safely back to normal, never invent a sprite index.
+    check(nativeskin::frameOrDefault(1,0,2)==1 &&
+          nativeskin::frameOrDefault(3,0,2)==0 &&
+          nativeskin::frameOrDefault(2,1,2)==1 &&
+          nativeskin::frameOrDefault(-1,1,2)==1 &&
+          nativeskin::frameOrDefault(5,5,2)==0 &&
+          nativeskin::frameOrDefault(0,0,0)==-1,
+          "native frame selection and missing-frame fallback");
 }
 
 void selection()
@@ -255,7 +310,7 @@ void textBudget()
         std::snprintf(text,sizeof(text),dimensions,widthChoices[i+1],600);
         labels[i+1]=text;
     }
-    constexpr int usable=optionWidth-2*captionInset;
+    constexpr int usable=nativeskin::captionRect(native(optionRect(true,0)),false).width;
     static_assert(usable==87);
     for (const auto& label : labels) {
         check(!label.empty() && label.find('\n')==std::string::npos,"single-line fallback label");
@@ -264,7 +319,7 @@ void textBudget()
             label.c_str(),usable,static_cast<double>(usable)/label.size());
     }
     const std::string main=english("graphics.menu_button");
-    constexpr int mainBudget=mainButton.width-2*captionInset;
+    constexpr int mainBudget=nativeskin::captionRect(native(mainButton),false,5,2).width;
     check(!main.empty() && static_cast<int>(main.size())*8<=mainBudget,
           "main caption fits synthetic 8px/character budget");
     std::printf("main caption %s: %dpx budget, %.2fpx/glyph mean; retail font unmeasured\n",

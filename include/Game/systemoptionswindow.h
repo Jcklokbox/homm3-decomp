@@ -9,7 +9,6 @@
 #include "font.h"
 
 class textButton;
-class TLeatherButton;
 class textWidget;
 
 // Buttons return the same game commands as the keyboard shortcuts.
@@ -40,7 +39,7 @@ private:
 
     std::vector<std::pair<textWidget*, i32> > m_labels;
     textButton* m_languageButton;
-    TLeatherButton* m_graphicsButton;
+    textButton* m_graphicsButton;
     textWidget* m_movieQualityLabel;
     // The adventure window's help text on its status line when this window
     // opened, or -1.

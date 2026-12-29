@@ -5,6 +5,7 @@
 
 #include "bitmap16.h"
 #include "bitmap816.h"
+#include "nativeskin.h"
 #include "palette.h"
 #include "resourcemanager.h"
 #include "window.h"
@@ -180,30 +181,62 @@ bitmapBorder::~bitmapBorder()
         ResourceManager::Dispose(borderBitmap);
 }
 
+void bitmapBorder::SetFittedSource(i32 sx, i32 sy, i32 sw, i32 sh, i32 edgeX, i32 edgeY)
+{
+    m_sourceX = sx; m_sourceY = sy;
+    m_sourceWidth = sw; m_sourceHeight = sh;
+    m_edgeX = edgeX; m_edgeY = edgeY;
+}
+
 void bitmapBorder::zBufferDraw(u16* zBuffer, i32 id) const
 {
-    if (borderBitmap)
+    if (!borderBitmap)
+        return;
+    if (m_sourceWidth > 0) {
+        const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
+        if (m_sourceX < 0 || m_sourceY < 0 || m_sourceWidth > borderBitmap->GetWidth()-m_sourceX
+          || m_sourceHeight > borderBitmap->GetHeight()-m_sourceY)
+            return;
+        nativeskin::forEachSlice({m_sourceX,m_sourceY,m_sourceWidth,m_sourceHeight},dst,m_edgeX,m_edgeY,
+            [&](nativeskin::Rect src,nativeskin::Rect target) {
+                borderBitmap->zBufferDraw(src.x,src.y,src.width,src.height,zBuffer,target.x,target.y,
+                    SCREEN_WIDTH,SCREEN_HEIGHT,SCREEN_WIDTH*2,id);
+            });
+    } else {
         borderBitmap->zBufferDraw(0, 0, width, height, zBuffer,
             parentWindow->x + x, parentWindow->y + y,
-            SCREEN_WIDTH, SCREEN_HEIGHT,
-            SCREEN_WIDTH * 2, id);
+            SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH * 2, id);
+    }
 }
 
 void bitmapBorder::Draw() const
 {
-    if (borderBitmap)
+    if (!borderBitmap)
+        return;
+    if (m_sourceWidth > 0) {
+        const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
+        if (m_sourceX < 0 || m_sourceY < 0 || m_sourceWidth > borderBitmap->GetWidth()-m_sourceX
+          || m_sourceHeight > borderBitmap->GetHeight()-m_sourceY)
+            return;
+        nativeskin::forEachSlice({m_sourceX,m_sourceY,m_sourceWidth,m_sourceHeight},dst,m_edgeX,m_edgeY,
+            [&](nativeskin::Rect src,nativeskin::Rect target) {
+                borderBitmap->Draw(src.x,src.y,src.width,src.height,gpWindowManager->screenBitmap,
+                                   target.x,target.y,false);
+            });
+    } else {
         borderBitmap->Draw(0, 0, width, height, gpWindowManager->screenBitmap,
             parentWindow->x + x, parentWindow->y + y, true);
+    }
 }
 
 i32 bitmapBorder::GetRealWidth() const
 {
-    return borderBitmap ? borderBitmap->GetWidth() : 0;
+    return borderBitmap ? (m_sourceWidth > 0 ? width : borderBitmap->GetWidth()) : 0;
 }
 
 i32 bitmapBorder::GetRealHeight() const
 {
-    return borderBitmap ? borderBitmap->GetHeight() : 0;
+    return borderBitmap ? (m_sourceWidth > 0 ? height : borderBitmap->GetHeight()) : 0;
 }
 
 void bitmapBorder::SetPalette(const char* palette_name)
