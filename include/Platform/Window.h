@@ -59,6 +59,12 @@ bool setGraphicsFilter(GraphicsFilter filter);
 i32 graphicsWidthSetting();
 bool setGraphicsWidthSetting(i32 width);
 
+// Opt-in aggregate profiler, normally no-op. Zero clock when disabled.
+u64 performanceClock();
+void noteMapDraw(u64 begin, i32 zoom);
+void noteCursorRendered();
+
+
 
 // The window system's own pointer. The calls are counted, and it shows
 // while there are no more to hide it than to show it.

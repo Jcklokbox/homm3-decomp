@@ -29,13 +29,17 @@ namespace platform {
 //      |                    +-----mouse----------------+
 //      +--gone------------- either
 //
-// While it leads the game draws its pointer more often: Complete did it 30
-// times a second, and a stick's pointer is to move with every picture of a
-// 60 Hz screen. While there is one, the windows that only Return closes take
-// Escape too.
+// Complete drew its pointer 30 times a second. The modern desktop build
+// lets both the mouse and the stick move more frequently, without changing
+// the older platforms' cadence. While a pad is connected, the windows that
+// only Return closes take Escape too.
 enum class Gamepad { None, Rests, Leads };
 inline Gamepad gamepad = Gamepad::None;
-const i32 kMousePeriod = 33;  // milliseconds
+#ifdef HOMM3_FAST_MOUSE
+const i32 kMousePeriod = 8;  // milliseconds; up to 125 updates per second
+#else
+const i32 kMousePeriod = 33;
+#endif
 const i32 kGamepadPeriod = 8;
 
 // Characters of the private use area that a gamepad's keys type (Keyboard.h),

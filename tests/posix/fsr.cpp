@@ -112,6 +112,22 @@ Rgb rcas(const std::vector<Rgb>& img, int w, int h, int x, int y)
     return result;
 }
 
+std::vector<u8> render(SDL_Renderer* renderer, PixelArt& art)
+{
+    int W,H;
+    if (!SDL_GetRenderOutputSize(renderer,&W,&H))
+        fail("output dimensions");
+    if (!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer)
+        || !updatePixelArt(art,source.data()) || !drawPixelArt(art))
+        fail("FSR draw");
+    auto read = reinterpret_cast<PFNGLREADPIXELSPROC>(SDL_GL_GetProcAddress("glReadPixels"));
+    if (!read)
+        fail("glReadPixels");
+    std::vector<u8> pixels(static_cast<size_t>(W)*H*4);
+    read(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    return pixels;
+}
+
 void check(SDL_Renderer* renderer, PixelArt& art)
 {
     int W,H;
@@ -122,14 +138,7 @@ void check(SDL_Renderer* renderer, PixelArt& art)
     const int w=static_cast<int>(rect.w), h=static_cast<int>(rect.h);
     if (w <= sw || h <= sh)
         fail("test must upscale");
-    if (!SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer)
-        || !updatePixelArt(art,source.data()) || !drawPixelArt(art))
-        fail("FSR draw");
-    auto read = reinterpret_cast<PFNGLREADPIXELSPROC>(SDL_GL_GetProcAddress("glReadPixels"));
-    if (!read)
-        fail("glReadPixels");
-    std::vector<u8> pixels(static_cast<size_t>(W)*H*4);
-    read(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    const std::vector<u8> pixels=render(renderer,art);
 
     std::vector<Rgb> reference(static_cast<size_t>(w)*h);
     for (int y=0;y<h;++y)
@@ -156,6 +165,60 @@ void check(SDL_Renderer* renderer, PixelArt& art)
     if (largest > 5)
         fail("FSR differs from reference");
 }
+
+void compareFresh(SDL_Renderer* renderer, PixelArt& cached, bool expectUnchanged)
+{
+    const std::vector<u8> actual = render(renderer,cached);
+    const i32 touched = lastFsrFilteredPixels(cached);
+    PixelArt* fresh = makePixelArt(renderer,sw,sh,PictureFilter::Fsr);
+    if (!fresh)
+        fail("fresh FSR");
+    const std::vector<u8> expected=render(renderer,*fresh);
+    const i32 full = lastFsrFilteredPixels(*fresh);
+    destroyPixelArt(fresh);
+    if (actual != expected)
+        fail("incremental FSR differs from a full reconstruction");
+    if (expectUnchanged ? touched != 0 : touched <= 0)
+        fail("incorrect dirty region accounting");
+    if (touched > full || full <= 0)
+        fail("incorrect full FSR region accounting");
+}
+
+void checkCache(SDL_Renderer* renderer, PixelArt& cached)
+{
+    // Pure expose (no source update), then a small cursor-like change at
+    // an edge: the GPU must do strictly less filtering than a full draw.
+    compareFresh(renderer,cached,true);
+    source[0]^=0xffff;
+    const auto pixels = render(renderer,cached);
+    const i32 touched=lastFsrFilteredPixels(cached);
+    PixelArt* fresh=makePixelArt(renderer,sw,sh,PictureFilter::Fsr);
+    if(!fresh)
+        fail("fresh FSR");
+    if(pixels != render(renderer,*fresh) || touched <= 0
+        || touched >= lastFsrFilteredPixels(*fresh))
+        fail("a local change should filter only its exact support");
+    destroyPixelArt(fresh);
+
+    // Opposite edges, disjoint updates before a draw, cursor old/new box,
+    // and deterministic mixed one- or two-pixel changes across the screen.
+    source[sw*sh-1]^=0xffff;
+    if (!updatePixelArt(cached,source.data()))
+        fail("first pending update");
+    source[sw-1]^=0xf800;
+    compareFresh(renderer,cached,false);
+    u32 state=123456789;
+    for (int i=0;i<24;++i) {
+        state=state*1664525u+1013904223u;
+        source[state % source.size()]^=static_cast<u16>(1u+(state>>16));
+        if (i%3 == 0)
+            source[(state>>8) % source.size()]^=0x07e0;
+        compareFresh(renderer,cached,false);
+        compareFresh(renderer,cached,true);
+    }
+    std::printf("Incremental FSR: local/full/unchanged pixel output identical.\n");
+}
+
 }
 
 int main()
@@ -205,6 +268,7 @@ int main()
         fail("restore letterbox");
     source[sw+2]=0xffff; source[3*sw+3]=0;
     check(renderer,*art);
+    checkCache(renderer,*art);
     destroyPixelArt(art);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

@@ -23,6 +23,9 @@ void destroyPixelArt(PixelArt* art);
 bool updatePixelArt(PixelArt& art, const void* pixels);
 // In the middle of the window, as large as fits.
 bool drawPixelArt(PixelArt& art);
+// RCAS output pixels recomputed by the last draw; 0 means a cached
+// copy, -1 means the non-FSR scaling path.
+i32 lastFsrFilteredPixels(const PixelArt& art);
 
 }
 

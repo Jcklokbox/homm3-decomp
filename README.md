@@ -74,6 +74,22 @@ folder. Existing towns, battles, dialogs and saves are unchanged. Environment
 overrides for one launch: `HOMM3_SCALE=fsr|pixelart|linear|nearest`,
 `HOMM3_MAP_FILTER=nearest`, `HOMM3_SCREEN_WIDTH=960`.
 
+## Rendering performance
+
+On Linux the software mouse image updates on an 8 ms schedule instead of the
+original 33 ms schedule. Hit testing keeps the original coordinates. FSR now
+caches its EASU and RCAS results and recomputes only changed source regions with
+the full filter support around them; moving the pointer preserves the same
+upscaled pixels as a full-frame render. Scrolling a full map can still need
+full reconstruction. Use Pixel Art to compare renderer cost.
+
+For an opt-in timing report set `HOMM3_PERF_REPORT=/path/to/report.txt` before
+launch. It reports driver/GPU, size, filter, refresh/VSync, game map draw,
+render submission/present intervals, motion queue and software-cursor
+presentation latency. Aggregates only (up to 24 five-second buckets); no
+coordinates, key presses or game data. CPU-observed timings are not GPU
+hardware timestamps or measurement of the display's own latency.
+
 ## Play on Linux
 
 With [Nix](https://nixos.org/download):

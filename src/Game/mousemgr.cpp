@@ -13,7 +13,9 @@
 #include "resourcemanager.h"
 #include "screen.h"
 #include "wingraph.h"
+#include "Platform/Gamepad.h"
 #include "Platform/Input.h"
+#include "Platform/Window.h"
 
 // One sprite per pointer set, indexed by EPointerSet.
 static const char* const PointerSetResourceNames[mouseManager::MAX_POINTER_SETS] = {
@@ -307,6 +309,8 @@ void mouseManager::Update(bool bForceIt)
 
     InUpdate = false;
     Busy--;
+    if (!bForceIt)
+        platform::noteCursorRendered();
 }
 
 void mouseManager::MouseCoords(i32& x, i32& y)
@@ -373,8 +377,19 @@ void mouseManager::GetPointerPosition()
 {
     TCSLock lock(&CriticalSection);
     i32 x, y;
-    if (!PointerDrawnApart(x, y))
-        MouseCoords(x, y);
+    if (!PointerDrawnApart(x, y)) {
+#ifdef HOMM3_FAST_MOUSE
+        if (platform::gamepad != platform::Gamepad::Leads) {
+            // The software surface and sprite blits address individual
+            // 16-bit pixels. Only the image may follow odd X coordinates;
+            // MouseCoords keeps the original game-facing rounding.
+            const platform::ScreenPoint point = platform::pointerPosition();
+            x = point.x;
+            y = point.y;
+        } else
+#endif
+            MouseCoords(x, y);
+    }
     CurrentX = x;
     CurrentY = y;
 }
@@ -382,7 +397,7 @@ void mouseManager::GetPointerPosition()
 void mouseManager::CheckUpdate()
 {
     TCSLock lock(&CriticalSection);
-    // Poll movement every 33 ms (PointerPeriod) and animate spell pointers every 100 ms.
+    // Follow PointerPeriod; spell pointer animation remains at 100 ms.
     const i32 kUpdatePeriod = PointerPeriod();
     const i32 kAnimatePeriod = 100;
     static u32 update_time = GameTime::Get() + kUpdatePeriod;

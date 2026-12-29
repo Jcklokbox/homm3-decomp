@@ -23,6 +23,7 @@
 #include "Platform/File.h"
 #include "Platform/Folder.h"
 #include "Platform/GzFile.h"
+#include "Platform/Gamepad.h"
 #include "Platform/Keyboard.h"
 #include "Platform/Random.h"
 #include "Platform/Settings.h"
@@ -30,6 +31,13 @@
 #include "Platform/Pcx.h"
 
 namespace {
+
+#ifdef HOMM3_FAST_MOUSE
+static_assert(platform::kMousePeriod == 8, "desktop mouse cadence is 125 Hz");
+#else
+static_assert(platform::kMousePeriod == 33, "other platforms keep Complete cadence");
+#endif
+static_assert(platform::kGamepadPeriod == 8, "gamepad cadence unchanged");
 
 i32 g_failures = 0;
 
@@ -370,6 +378,21 @@ void checkSurfaces()
     platform::blitSurface(to, whole, from, whole, true);
     check(target.pixels[0] == 1 && target.pixels[1] == 9 && target.pixels[2] == 1,
           "the transparent color is left out");
+    // A software pointer may begin at an odd column, save the old pixels,
+    // then restore them after moving. Keyed and ordinary copies both use
+    // single 16-bit pixels, not aligned 32-bit pairs.
+    platform::Surface saved = platform::createSurface(4, 4);
+    platform::fillSurface(to, 1);
+    const RECT odd = { 1, 1, 5, 5 };
+    platform::blitSurface(saved, whole, to, odd);
+    platform::blitSurface(to, odd, from, whole, true);
+    check(target.pixels[8 + 1] == 1 && target.pixels[8 + 2] == 9
+              && target.pixels[8 + 3] == 1 && target.pixels[8 + 5] == 1,
+          "a transparent sprite starts exactly at an odd column");
+    platform::blitSurface(to, odd, saved, whole);
+    check(target.pixels[8 + 2] == 1 && target.pixels[8 + 1] == 1,
+          "the saved background restores at the same odd column");
+    platform::releaseSurface(saved);
     const RECT doubled = { 0, 0, 8, 8 };
     platform::blitSurface(to, doubled, from, whole);
     check(target.pixels[1] == 7 && target.pixels[2] == 9 && target.pixels[3] == 9

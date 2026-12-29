@@ -15,6 +15,7 @@
 #include "../Touch.h"
 #include "../Trace.h"
 #include "../Writer.h"
+#include "PerfReport.h"
 #ifdef HOMM3_PIXEL_ART
 #include "PixelArt.h"
 #endif
@@ -207,6 +208,8 @@ std::uint32_t typedBy(const SDL_KeyboardEvent& event)
     return character < 0x20 || character == 0x7f ? 0 : character;
 }
 
+PerfReport g_performance;
+bool g_performanceContextDirty=false;
 SDL_Window* g_window = nullptr;
 SDL_Renderer* g_renderer = nullptr;
 SDL_Texture* g_texture = nullptr;
@@ -742,6 +745,7 @@ void hostEvents()
         // stretch what it last showed on the way.
         case SDL_EVENT_WINDOW_EXPOSED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            g_performanceContextDirty = true;
             g_dirty = true;
             g_exposed = true;
             break;
@@ -796,6 +800,9 @@ void hostEvents()
             break;
         }
         case SDL_EVENT_MOUSE_MOTION:
+            if (g_performance.enabled())
+                g_performance.motion(event.motion.timestamp, SDL_GetTicksNS());
+            [[fallthrough]];
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             mouse = true;
@@ -872,6 +879,7 @@ bool startup(const std::string& replayPath, const std::string& recordPath,
              const std::string& screenshotPrefix)
 {
     g_shotPrefix = screenshotPrefix;
+    g_performance.open(host::environment("HOMM3_PERF_REPORT"));
     if (!replayPath.empty()) {
         std::string text;
         std::string error;
@@ -940,6 +948,7 @@ bool startup(const std::string& replayPath, const std::string& recordPath,
 
 void shutdown()
 {
+    g_performance.finish(SDL_GetTicksNS());
     if (g_recording) {
         g_recording->writer.reset();
         if (g_recording->packed)
@@ -1030,6 +1039,51 @@ void applyFilter()
 }
 #endif
 
+void describePerformance()
+{
+    if (!g_performance.enabled() || !g_renderer || !g_window)
+        return;
+    i32 pixelW=0,pixelH=0,vsync=-2;
+    SDL_GetRenderOutputSize(g_renderer,&pixelW,&pixelH);
+    SDL_GetRenderVSync(g_renderer,&vsync);
+    const SDL_DisplayMode* display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window));
+    const char* backend = SDL_GetCurrentVideoDriver();
+    const char* renderer = SDL_GetRendererName(g_renderer);
+    char line[256];
+    std::snprintf(line,sizeof(line),"SDL video=%s renderer=%s vsync=%d refresh=%.2f Hz\nSource=%dx%d output=%dx%d\n",
+                  backend?backend:"?",renderer?renderer:"?",vsync,
+                  display?display->refresh_rate:0.0,width(),kHeight,pixelW,pixelH);
+    std::string info=line;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    info += std::string("Filter requested=")+filterName(g_pictureFilter)+" effective="+filterName(g_effectiveFilter)+"\n";
+#endif
+    if (renderer && (std::strcmp(renderer,"opengles2")==0 || std::strcmp(renderer,"opengl")==0)
+        && SDL_FlushRenderer(g_renderer)) {
+        using GLString = const unsigned char* (*)(unsigned int);
+        const auto getString = reinterpret_cast<GLString>(SDL_GL_GetProcAddress("glGetString"));
+        if (getString) {
+            for (const auto& tag : std::array<std::pair<const char*,unsigned int>,3>{{
+                    {"GL_VENDOR",0x1f00},{"GL_RENDERER",0x1f01},{"GL_VERSION",0x1f02}}}) {
+                if (const unsigned char* value=getString(tag.second)) {
+                    std::string clean(reinterpret_cast<const char*>(value));
+                    clean.resize(std::min<std::size_t>(clean.size(),180));
+                    for (char& c:clean) if (c<' ' || c==127) c=' ';
+                    info += std::string(tag.first)+"="+clean+"\n";
+                }
+            }
+        }
+    }
+    // Only driver-selection variables, no paths or other user environment.
+    for (const char* name : {"LIBGL_ALWAYS_SOFTWARE","MESA_LOADER_DRIVER_OVERRIDE","SDL_RENDER_DRIVER"}) {
+        std::string value=host::environment(name);
+        if (!value.empty() && value.size()<=60 &&
+            value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,_-. ")==std::string::npos)
+            info += std::string(name)+"="+value+"\n";
+    }
+    g_performance.context(info,SDL_GetTicksNS());
+    g_performanceContextDirty=false;
+}
+
 // The texture as wide as the screen, in the middle of the window.
 bool showWidth()
 {
@@ -1056,6 +1110,7 @@ bool showWidth()
 #endif
     g_dirty = true;
     g_exposed = true;
+    describePerformance();
     return true;
 }
 
@@ -1245,6 +1300,7 @@ bool draw(const std::uint16_t* pixels)
         g_art = nullptr;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
         g_effectiveFilter = g_fallbackFilter;
+        g_performanceContextDirty = true;
 #endif
     }
 #endif
@@ -1267,9 +1323,23 @@ void present()
     }
     g_dirty = false;
     std::int64_t before = trace::now();
-    if (!draw(picture().data()) || !SDL_RenderPresent(g_renderer))
+    const bool profile = g_performance.enabled();
+    if (profile && g_performanceContextDirty)
+        describePerformance();
+    const u64 perfStart = profile ? SDL_GetTicksNS() : 0;
+    const bool drawn = draw(picture().data());
+    const u64 submitted = profile ? SDL_GetTicksNS() : 0;
+    const bool shown = drawn && SDL_RenderPresent(g_renderer);
+    if (!shown)
         host::report("screen", "cannot be shown: %s", SDL_GetError());
     g_shownAt = SDL_GetTicksNS();
+    if (profile && shown) {
+        i32 filteredPixels = -1;
+#ifdef HOMM3_PIXEL_ART
+        if (g_art) filteredPixels = lastFsrFilteredPixels(*g_art);
+#endif
+        g_performance.frame(perfStart, submitted, g_shownAt, filteredPixels);
+    }
     if (g_changedPixels >= kSmallChange)
         g_largeShownAt = g_shownAt;
     g_changedPixels = 0;
@@ -1450,6 +1520,7 @@ bool platform::setGraphicsFilter(GraphicsFilter filter)
         return false;
     window::g_pictureFilter = filter;
     window::applyFilter();
+    window::describePerformance();
     Settings key;
     if (!window::g_replay && createSettings(window::kGraphicsKey, &key)) {
         const i32 number = static_cast<i32>(filter);
@@ -1514,4 +1585,22 @@ bool platform::setGraphicsWidthSetting(i32 width)
     (void)width;
     return false;
 #endif
+}
+
+
+u64 platform::performanceClock()
+{
+    return window::g_performance.enabled() && host::currentTask()==host::kMainTask
+        ? SDL_GetTicksNS() : 0;
+}
+
+void platform::noteMapDraw(u64 begin, i32 zoom)
+{
+    if (begin) window::g_performance.mapDraw(begin, SDL_GetTicksNS(), zoom);
+}
+
+void platform::noteCursorRendered()
+{
+    if (window::g_performance.enabled() && host::currentTask()==host::kMainTask)
+        window::g_performance.cursorRendered();
 }

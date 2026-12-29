@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <limits>
+#include <vector>
 
 namespace platform::window {
 
@@ -69,6 +71,7 @@ bool drawsWith(::SDL_Renderer* renderer, const char* name)
     X(PFNGLISENABLEDPROC, glIsEnabled) \
     X(PFNGLLINKPROGRAMPROC, glLinkProgram) \
     X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
+    X(PFNGLSCISSORPROC, glScissor) \
     X(PFNGLSHADERSOURCEPROC, glShaderSource) \
     X(PFNGLTEXIMAGE2DPROC, glTexImage2D) \
     X(PFNGLTEXPARAMETERIPROC, glTexParameteri) \
@@ -129,6 +132,55 @@ void main()
 }
 )";
 
+// Cached RCAS is already at the physical output size; its row zero is
+// the bottom of the framebuffer, unlike RGB565 source uploads.
+const char* const kCopy = R"(
+precision highp float;
+uniform highp sampler2D picture;
+uniform vec2 size;
+varying highp vec2 place;
+void main()
+{
+    vec2 uv = place / size;
+    gl_FragColor = texture2D(picture, vec2(uv.x, 1.0-uv.y));
+}
+)";
+
+struct Dirty {
+    i32 left = 0, top = 0, right = 0, bottom = 0;
+    bool empty() const { return left >= right || top >= bottom; }
+    i32 width() const { return right - left; }
+    i32 height() const { return bottom - top; }
+
+    void add(Dirty other)
+    {
+        if (other.empty())
+            return;
+        if (empty()) {
+            *this = other;
+            return;
+        }
+        left = std::min(left, other.left);
+        top = std::min(top, other.top);
+        right = std::max(right, other.right);
+        bottom = std::max(bottom, other.bottom);
+    }
+
+    Dirty expanded(i32 n, i32 w, i32 h) const
+    {
+        return {std::max(0,left-n), std::max(0,top-n),
+                std::min(w,right+n), std::min(h,bottom+n)};
+    }
+
+    Dirty scaled(i32 w, i32 h, i32 sourceW, i32 sourceH) const
+    {
+        return {static_cast<i32>(static_cast<i64>(left)*w/sourceW),
+                static_cast<i32>(static_cast<i64>(top)*h/sourceH),
+                static_cast<i32>((static_cast<i64>(right)*w+sourceW-1)/sourceW),
+                static_cast<i32>((static_cast<i64>(bottom)*h+sourceH-1)/sourceH)};
+    }
+};
+
 const GLuint kCorner = 0;
 // SDL's renderer uses the first four and leaves some enabled.
 const GLuint kAttributes = 4;
@@ -150,10 +202,19 @@ struct PixelArt {
     Program program;
     Program easu;
     Program rcas;
+    Program copy;
     GLuint texture = 0;
     GLuint corners = 0;
     GLuint fbo = 0;
     GLuint intermediate = 0;
+    GLuint resolvedFbo = 0;
+    GLuint resolved = 0;
+    bool cacheValid = false;
+    i32 lastFiltered = -1;
+    GLint sourceSampling = GL_LINEAR;
+    Dirty dirty;
+    std::vector<u16> previous;
+    std::vector<u16> packed;
     i32 intermediateWidth = 0;
     i32 intermediateHeight = 0;
     GLint maxTextureSize = 0;
@@ -162,13 +223,17 @@ struct PixelArt {
     {
         if (fbo)
             gl.glDeleteFramebuffers(1, &fbo);
+        if (resolvedFbo)
+            gl.glDeleteFramebuffers(1, &resolvedFbo);
         if (intermediate)
             gl.glDeleteTextures(1, &intermediate);
+        if (resolved)
+            gl.glDeleteTextures(1, &resolved);
         if (texture)
             gl.glDeleteTextures(1, &texture);
         if (corners)
             gl.glDeleteBuffers(1, &corners);
-        for (GLuint id : {program.id, easu.id, rcas.id})
+        for (GLuint id : {program.id, easu.id, rcas.id, copy.id})
             if (id)
                 gl.glDeleteProgram(id);
     }
@@ -256,7 +321,8 @@ struct PixelArt {
             return false;
         }
         if (!link(program, kFragment)
-            || (filter == PictureFilter::Fsr && (!link(easu, fsr1::kEasu) || !link(rcas, fsr1::kRcas))))
+            || (filter == PictureFilter::Fsr && (!link(easu, fsr1::kEasu) || !link(rcas, fsr1::kRcas)
+                || !link(copy, kCopy))))
             return false;
 
         const float square[] = { 0, 0, 1, 0, 0, 1, 1, 1 };
@@ -273,6 +339,9 @@ struct PixelArt {
             gl.glGenFramebuffers(1, &fbo);
             gl.glGenTextures(1, &intermediate);
             prepareTexture(intermediate, GL_NEAREST);
+            gl.glGenFramebuffers(1, &resolvedFbo);
+            gl.glGenTextures(1, &resolved);
+            prepareTexture(resolved, GL_NEAREST);
         }
         return checkError("allocating pixel filter");
     }
@@ -285,22 +354,73 @@ struct PixelArt {
             SDL_SetError("FSR output exceeds OpenGL ES maximum texture size");
             return false;
         }
-        gl.glActiveTexture(GL_TEXTURE0);
-        gl.glBindTexture(GL_TEXTURE_2D, intermediate);
-        gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        gl.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, intermediate, 0);
-        GLenum status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        gl.glBindFramebuffer(GL_FRAMEBUFFER, windowTarget);
-        if (status != GL_FRAMEBUFFER_COMPLETE) {
-            SDL_SetError("FSR framebuffer incomplete: 0x%x", static_cast<unsigned>(status));
-            return false;
-        }
-        if (!checkError("allocating FSR framebuffer"))
+        cacheValid = false;
+        const auto allocate = [&](GLuint name, GLuint target) {
+            gl.glActiveTexture(GL_TEXTURE0);
+            gl.glBindTexture(GL_TEXTURE_2D, name);
+            gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            gl.glBindFramebuffer(GL_FRAMEBUFFER, target);
+            gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+            GLenum status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            gl.glBindFramebuffer(GL_FRAMEBUFFER, windowTarget);
+            if (status != GL_FRAMEBUFFER_COMPLETE) {
+                SDL_SetError("FSR framebuffer incomplete: 0x%x", static_cast<unsigned>(status));
+                return false;
+            }
+            return checkError("allocating FSR framebuffer");
+        };
+        if (!allocate(intermediate, fbo) || !allocate(resolved, resolvedFbo))
             return false;
         intermediateWidth = w;
         intermediateHeight = h;
         return true;
+    }
+
+    // Track actual pixels rather than trusting an invalidation count:
+    // software pointer, focus overlays and direct surface writes all use
+    // the same final RGB565 picture. Row memcmp skips the unchanged bulk.
+    Dirty changed(const u16* pixels) const
+    {
+        Dirty result;
+        if (previous.empty())
+            return {0,0,width,height};
+        for (i32 y = 0; y < height; ++y) {
+            const u16* current = pixels + static_cast<size_t>(y)*width;
+            const u16* old = previous.data() + static_cast<size_t>(y)*width;
+            if (std::memcmp(current,old,static_cast<size_t>(width)*sizeof(u16)) == 0)
+                continue;
+            i32 left = 0, right = width;
+            while (left < width && current[left] == old[left])
+                ++left;
+            while (right > left && current[right-1] == old[right-1])
+                --right;
+            result.add({left,y,right,y+1});
+            if (result.left == 0 && result.top == 0
+                && result.right == width && result.bottom == height)
+                break;
+        }
+        return result;
+    }
+
+    void sampleSource(GLint sampling)
+    {
+        if (sourceSampling == sampling)
+            return;
+        gl.glActiveTexture(GL_TEXTURE0);
+        gl.glBindTexture(GL_TEXTURE_2D, texture);
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sampling);
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sampling);
+        sourceSampling = sampling;
+    }
+
+    void scissor(Dirty area, i32 w, i32 h)
+    {
+        if (area.left == 0 && area.top == 0 && area.right == w && area.bottom == h) {
+            gl.glDisable(GL_SCISSOR_TEST);
+            return;
+        }
+        gl.glEnable(GL_SCISSOR_TEST);
+        gl.glScissor(area.left, h-area.bottom, area.width(), area.height());
     }
 
     void quad(const Program& pass, GLuint picture, i32 textureWidth, i32 textureHeight,
@@ -349,19 +469,56 @@ void destroyPixelArt(PixelArt* art)
 
 bool updatePixelArt(PixelArt& art, const void* pixels)
 {
+    const auto* source = static_cast<const u16*>(pixels);
+    const bool incremental = art.filter == PictureFilter::Fsr;
+    Dirty change = incremental ? art.changed(source) : Dirty{0,0,art.width,art.height};
+    if (change.empty())
+        return true;
     if (!flush(art.renderer))
         return false;
     const Gl& gl = art.gl;
     gl.glActiveTexture(GL_TEXTURE0);
     gl.glBindTexture(GL_TEXTURE_2D, art.texture);
     gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-    gl.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, art.width, art.height, GL_RGB,
-                       GL_UNSIGNED_SHORT_5_6_5, pixels);
-    return art.checkError("uploading game picture");
+    // GLES2 has no required GL_UNPACK_ROW_LENGTH. Pack only changed rows
+    // for a small cursor/animation update; use the contiguous full picture
+    // once the changed rectangle covers most of the image.
+    const u16* upload = source;
+    Dirty region = change;
+    if (incremental && static_cast<i64>(change.width())*change.height()
+        < static_cast<i64>(art.width)*art.height/2) {
+        art.packed.resize(static_cast<size_t>(change.width())*change.height());
+        for (i32 y = 0; y < change.height(); ++y)
+            std::memcpy(art.packed.data()+static_cast<size_t>(y)*change.width(),
+                        source+static_cast<size_t>(change.top+y)*art.width+change.left,
+                        static_cast<size_t>(change.width())*sizeof(u16));
+        upload = art.packed.data();
+    } else {
+        region = {0,0,art.width,art.height};
+    }
+    gl.glTexSubImage2D(GL_TEXTURE_2D, 0, region.left, region.top, region.width(), region.height(),
+                       GL_RGB, GL_UNSIGNED_SHORT_5_6_5, upload);
+    if (!art.checkError("uploading game picture"))
+        return false;
+    if (incremental) {
+        // The latest uploaded source is always copied in full; a future
+        // update can occur before draw, so keep the union of pending changes.
+        const size_t count = static_cast<size_t>(art.width)*art.height;
+        art.previous.resize(count);
+        std::memcpy(art.previous.data(), source, count*sizeof(u16));
+        art.dirty.add(change);
+    }
+    return true;
+}
+
+i32 lastFsrFilteredPixels(const PixelArt& art)
+{
+    return art.lastFiltered;
 }
 
 bool drawPixelArt(PixelArt& art)
 {
+    art.lastFiltered = -1;
     i32 windowWidth;
     i32 windowHeight;
     // What SDL was told to draw comes first.
@@ -416,20 +573,41 @@ bool drawPixelArt(PixelArt& art)
     gl.glDisable(GL_SCISSOR_TEST);
     const GLboolean dither = gl.glIsEnabled(GL_DITHER);
     if (fsr) {
+        art.lastFiltered = 0;
         gl.glDisable(GL_DITHER);
-        // EASU reconstructs the display-sized intermediate with 12 nearest
-        // RGB source samples; RCAS sharpens only that reconstruction.
-        art.prepareTexture(art.texture, GL_NEAREST);
-        gl.glBindFramebuffer(GL_FRAMEBUFFER, art.fbo);
-        gl.glViewport(0, 0, w, h);
-        art.quad(art.easu, art.texture, art.width, art.height, shownW, shownH);
+        // The two cached framebuffers keep previous pixels outside the
+        // affected area. EASU takes source taps from [-1,+2] around floor
+        // of source center, so a 2-native-pixel halo on each side covers
+        // its full support. RCAS adds a one-output-pixel halo. Scissor
+        // only, never change the pass viewport: sampling stays identical
+        // to a full-frame FSR reconstruction.
+        if (!art.cacheValid || !art.dirty.empty()) {
+            Dirty easuArea = art.cacheValid
+                ? art.dirty.expanded(2,art.width,art.height).scaled(w,h,art.width,art.height)
+                : Dirty{0,0,w,h};
+            Dirty rcasArea = easuArea.expanded(1,w,h);
+            art.lastFiltered = static_cast<i32>(std::min<i64>(
+                static_cast<i64>(rcasArea.width())*rcasArea.height(),
+                std::numeric_limits<i32>::max()));
+            art.sampleSource(GL_NEAREST);
+            gl.glBindFramebuffer(GL_FRAMEBUFFER, art.fbo);
+            gl.glViewport(0, 0, w, h);
+            art.scissor(easuArea,w,h);
+            art.quad(art.easu, art.texture, art.width, art.height, shownW, shownH);
+            gl.glBindFramebuffer(GL_FRAMEBUFFER, art.resolvedFbo);
+            art.scissor(rcasArea,w,h);
+            art.quad(art.rcas, art.intermediate, w, h, static_cast<float>(w), static_cast<float>(h));
+            art.cacheValid = true;
+            art.dirty = {};
+        }
         gl.glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(framebuffer));
+        gl.glDisable(GL_SCISSOR_TEST);
         gl.glViewport(left, bottom, w, h);
-        art.quad(art.rcas, art.intermediate, w, h, static_cast<float>(w), static_cast<float>(h));
+        art.quad(art.copy, art.resolved, w, h, static_cast<float>(w), static_cast<float>(h));
     } else {
         // FSR is an upsampler; keep native/downscaled frames on the old
         // pixel-art path rather than sharpening one-to-one or smaller.
-        art.prepareTexture(art.texture, GL_LINEAR);
+        art.sampleSource(GL_LINEAR);
         gl.glViewport(left, bottom, w, h);
         art.quad(art.program, art.texture, art.width, art.height, shownW, shownH);
     }

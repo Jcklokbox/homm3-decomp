@@ -4,6 +4,7 @@
 #include "text.h"
 #include "objnames.h"
 #include "includes.h"
+#include "Platform/Window.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -3618,6 +3619,7 @@ void advManager::CompleteDraw(i32 start_x, i32 start_y, i32 z, bool bForceDraw, 
     gpMouseManager->Disable();
     cursorDrawn = 0;
     redraw_check::mapDrawn();
+    const u64 mapStart = platform::performanceClock();
 
     if (mapZoomPercent != 100 && !gbDrawingPuzzle) {
         const View zoom = zoomView(mapZoomPercent);
@@ -3661,6 +3663,7 @@ void advManager::CompleteDraw(i32 start_x, i32 start_y, i32 z, bool bForceDraw, 
         const RECT squares = { -1, -1, tileView().columns, ADV_TILE_ROWS };
         DrawSquares(start_x, start_y, z, squares);
     }
+    platform::noteMapDraw(mapStart, mapZoomPercent);
 #if HOMM3_SMOOTH_MAP
     KeepMapPicture();
 #endif
