@@ -68,6 +68,7 @@ bool drawsWith(::SDL_Renderer* renderer, const char* name)
     X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) \
     X(PFNGLGETSHADERIVPROC, glGetShaderiv) \
     X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) \
+    X(PFNGLGETVERTEXATTRIBIVPROC, glGetVertexAttribiv) \
     X(PFNGLISENABLEDPROC, glIsEnabled) \
     X(PFNGLLINKPROGRAMPROC, glLinkProgram) \
     X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
@@ -479,7 +480,10 @@ bool updatePixelArt(PixelArt& art, const void* pixels)
     const Gl& gl = art.gl;
     gl.glActiveTexture(GL_TEXTURE0);
     gl.glBindTexture(GL_TEXTURE_2D, art.texture);
-    gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+    // SDL's GLES2 renderer uses alignment 1 for its own tightly packed
+    // texture uploads and assumes that state stays set. RGB565 is packed
+    // too, including the odd-width dirty rectangles, so keep its alignment.
+    gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     // GLES2 has no required GL_UNPACK_ROW_LENGTH. Pack only changed rows
     // for a small cursor/animation update; use the contiguous full picture
     // once the changed rectangle covers most of the image.
@@ -569,6 +573,15 @@ bool drawPixelArt(PixelArt& art)
     if (fsr && !art.resizeFsr(w, h, static_cast<GLuint>(framebuffer)))
         return false;
 
+    // SDL's GLES renderer enables its position/color arrays at creation,
+    // not at each draw. SDL_FlushRenderer invalidates the cached program,
+    // texture and texcoord state but cannot restore those permanent arrays.
+    // Our quad disables competing arrays. Preserve their enable bits once
+    // for the entire raw frame, including all FSR passes.
+    GLint enabled[kAttributes] = {};
+    for (GLuint attribute = 0; attribute < kAttributes; ++attribute)
+        gl.glGetVertexAttribiv(attribute, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled[attribute]);
+
     gl.glDisable(GL_BLEND);
     gl.glDisable(GL_SCISSOR_TEST);
     const GLboolean dither = gl.glIsEnabled(GL_DITHER);
@@ -611,6 +624,11 @@ bool drawPixelArt(PixelArt& art)
         gl.glViewport(left, bottom, w, h);
         art.quad(art.program, art.texture, art.width, art.height, shownW, shownH);
     }
+    // quad() leaves all four arrays disabled. Restore only those that
+    // were enabled on entry; SDL sets its own attribute pointers next.
+    for (GLuint attribute = 0; attribute < kAttributes; ++attribute)
+        if (enabled[attribute])
+            gl.glEnableVertexAttribArray(attribute);
     if (dither)
         gl.glEnable(GL_DITHER);
     gl.glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);

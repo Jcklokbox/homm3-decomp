@@ -63,6 +63,10 @@ void raise();
 // thread.
 void markDirty(i32 pixels);
 void present();
+// Asset-free framebuffer regression: execute the exact presentation draw
+// (including shader/native fallback) and flush, without swapping away the
+// backbuffer before a test can read its pixels.
+bool drawForTest();
 // The desktop camera gets a display-rate hint independent of presenting
 // the rest of the game. Preserve fractional rates such as 59.94Hz.
 constexpr u32 cameraPeriodForRefresh(double hz)

@@ -66,6 +66,18 @@ if(HOMM3_PLATFORM STREQUAL "Linux")
   add_test(NAME fsr COMMAND homm3_fsr_tests)
   set_tests_properties(fsr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
     ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+
+  # Real presentation backbuffer checks: raw GPU shaders and SDL-native
+  # textures must coexist across every ordered live preview transition.
+  add_executable(homm3_graphics_transitions_tests graphics_transitions.cpp)
+  target_link_libraries(homm3_graphics_transitions_tests PRIVATE Platform)
+  homm3_port_cpp(homm3_graphics_transitions_tests)
+  add_test(NAME graphics_transitions_upscale COMMAND homm3_graphics_transitions_tests opengles2)
+  add_test(NAME graphics_transitions_native COMMAND homm3_graphics_transitions_tests opengles2 native)
+  add_test(NAME graphics_transitions_software COMMAND homm3_graphics_transitions_tests software)
+  set_tests_properties(graphics_transitions_upscale graphics_transitions_native graphics_transitions_software
+    PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
 endif()
 
 # The order of names and the absolute form of paths, as in the runtime that

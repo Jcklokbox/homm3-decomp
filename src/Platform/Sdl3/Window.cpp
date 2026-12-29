@@ -1429,6 +1429,11 @@ bool draw(const std::uint16_t* pixels)
         && SDL_RenderTexture(g_renderer, g_texture, nullptr, nullptr);
 }
 
+bool drawForTest()
+{
+    return g_renderer && g_texture && draw(picture().data()) && SDL_FlushRenderer(g_renderer);
+}
+
 u64 lastPresentedPictureTime()
 {
     return g_shownAt;
