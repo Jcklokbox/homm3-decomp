@@ -48,12 +48,16 @@ void unwind()
     for (Action action:actions) {
         std::vector<int> trace;
         int outcomes=0, transitions=0, sessionCleanup=0;
+        Handoff scene;
+        check(!scene.destinationReady()&&!scene.cleanupComplete(),"idle cannot publish a scene");
         runScenario([&] {
             Scope adventure{trace,3};
             {
                 Scope event{trace,2};
                 {
                     Scope combat{trace,1};
+                    check(scene.begin(action,safe)&&scene.departing(),"handoff begins before unwinding");
+                    check(!scene.destinationReady(),"cannot publish during departure");
                     raise(action,safe);
                     ++outcomes;
                 }
@@ -64,9 +68,12 @@ void unwind()
             check(received==action,"correct top-level transition");
             check(trace==std::vector<int>({1,2,3}),"nested owners released before outer transition");
             check(outcomes==0,"aborted battle never returns a winner or continues the map event");
+            check(scene.departing()&&!scene.destinationReady(),"outer boundary still owns departure");
             ++transitions;
         });
         ++sessionCleanup;
+        check(scene.cleanupComplete()&&scene.awaitingDestination(),"no resumed old scene after cleanup");
+        check(scene.destinationReady()&&!scene.destinationReady(),"only one ready destination publication");
         check(transitions==1 && sessionCleanup==1,"one normal session teardown after the transition");
     }
     int ordinary=0;

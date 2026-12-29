@@ -1,4 +1,6 @@
 #include "combatwindow.h"
+#include "battlescenarioexit.h"
+#include "Platform/Window.h"
 #include <stdio.h>
 #include <array>
 #include <cstring>
@@ -252,6 +254,12 @@ void heroWindowManager::AddWindow(heroWindow* newWindow, i32 newPriority,
 #if HOMM3_DIALOG_EFFECTS
     ShowBackdropChange(backdropBefore, *newWindow, update);
 #endif
+    // The first complete fullscreen menu/chooser is now composed, including
+    // video, controls and margins. Publish it once, never an intermediate map.
+    if(update && newWindow->IsFullScreen() && battleexit::handoff.destinationReady()) {
+        UpdateScreen();
+        platform::holdScenePresentation(false);
+    }
 }
 
 const heroWindow* heroWindowManager::BackdropWindow() const
@@ -429,7 +437,8 @@ bool heroWindowManager::SetBattleCanvas(bool extended)
             delete m_savedMargins;
             m_savedMargins = NULL;
             bool mapInStack;
-            Bitmap16Bit::marginsOpen = MarginsAreOpenWithout(NULL,mapInStack);
+            Bitmap16Bit::marginsOpen = !battleexit::handoff.departing()
+                && MarginsAreOpenWithout(NULL,mapInStack);
         }
         // Any saved cursor rectangle referred to the previous canvas.
         gpMouseManager->Reset();
@@ -544,14 +553,15 @@ void heroWindowManager::RemoveWindow(heroWindow* killWindow)
 #endif
     ForgetFocus(killWindow);
     // One that puts back what it stood on shows that as it closes.
+    const bool departing=battleexit::handoff.departing();
     bool mapInStack;
-    if (m_savedMargins && MarginsAreOpenWithout(killWindow, mapInStack))
+    if (!departing && m_savedMargins && MarginsAreOpenWithout(killWindow, mapInStack))
         RestoreMargins();
 #if HOMM3_DIALOG_EFFECTS
     // It is still in the list. What it stood on would come up bright.
-    killWindow->Close(!BackdropShown());
+    killWindow->Close(!departing && !BackdropShown());
 #else
-    killWindow->Close(true);
+    killWindow->Close(!departing);
 #endif
     if (killWindow == headWindow) {
         headWindow = killWindow->nextWindow;
@@ -574,11 +584,21 @@ void heroWindowManager::RemoveWindow(heroWindow* killWindow)
         lastActive = tailWindow;
     else
         lastActive = activeWindow;
-    OpenOrCloseMargins();
+    if(departing) {
+        // Discard the old scene's saved margins rather than restoring its
+        // map pixels during destruction. Destination renders its own frame.
+        Bitmap16Bit::marginsOpen=false;
+        ForgetShownMargins();
+        delete m_savedMargins;
+        m_savedMargins=nullptr;
+        if(!headWindow) FrameMargins();
+    } else {
+        OpenOrCloseMargins();
 #if HOMM3_DIALOG_EFFECTS
-    // One that leaves its picture in the buffer is drawn over by the next.
-    ShowBackdropChange(backdropBefore, *killWindow, (killWindow->type & heroWindow::SAVEBACK) != 0);
+        // One that leaves its picture in the buffer is drawn over by the next.
+        ShowBackdropChange(backdropBefore, *killWindow, (killWindow->type & heroWindow::SAVEBACK) != 0);
 #endif
+    }
 }
 
 // Each nested try restores one part of the dialog state on failure.

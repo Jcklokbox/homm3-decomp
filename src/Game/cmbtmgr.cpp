@@ -860,8 +860,11 @@ void combatManager::Close()
     // The fade pumps PollSound, so revoke an unfinished battle cue/track
     // before the closing transition can accidentally start that music.
     gpSoundManager->CancelMusicIntro();
-    if (!IsQuickCombat())
-        gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, true);
+    if(!IsQuickCombat()) {
+        if(battleexit::handoff.departing())
+            gpSoundManager->StopAllSamples(STOP_MUSIC_TOO);
+        else gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, true);
+    }
 
     giCycleType = COLOR_CYCLE_NORMAL;
     delete SaveScreenPreGrid;

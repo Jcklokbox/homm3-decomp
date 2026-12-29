@@ -48,6 +48,9 @@ constexpr i32 kBattleCanvasHeight = 643;
 i32 windowHeight();
 i32 windowWidthForHeight(i32 height);
 bool setWindowHeight(i32 height,i32 plannedWidth=0);
+// An explicit scene replacement publishes only the fully composed destination.
+// Unlike a camera batch this may span a change of source dimensions.
+void holdScenePresentation(bool held);
 // The display changed its shape. The margins are the old ones until the game
 // takes the new ones, which leaves the screen black.
 bool windowMarginWaits();

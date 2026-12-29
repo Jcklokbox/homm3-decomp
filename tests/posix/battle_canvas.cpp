@@ -4,6 +4,7 @@
 #include "Platform/Input.h"
 #include "Platform/BattleLayer.h"
 #include "../../src/Platform/Host.h"
+#include "../../src/Platform/System.h"
 #include "../../src/Platform/Window.h"
 #include <SDL3/SDL.h>
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -181,10 +182,28 @@ void autoBattle(SDL_Renderer* renderer,SDL_Window* win){
     check(SDL_SetWindowSize(win,1800,1200),"resize host during combat");SDL_SyncWindow(win);SDL_PumpEvents();SDL_Delay(10);
     check(platform::setGraphicsWidthSetting(0),"queue new legacy Auto width");
     check(!marginWaits()&&width()==1028,"no geometry drift during active battle");
+    // Direct scenario handoff: publish no map or black/partial frame even
+    // though the old buffer/texture dimensions must return during cleanup.
+    const auto shownBefore=lastPresentedPictureTime();
+    static int presented=0;presented=0;
+    platform::system::pictureShown=[] {++presented;};
+    platform::holdScenePresentation(true);
     check(platform::setWindowHeight(kHeight,platform::windowWidthForHeight(kHeight)),"return exact legacy canvas");
     check(width()==960&&margin()==80&&height()==600&&marginWaits(),"old map width restored, pending resize retained");
     check(platform::surfacePixels(back).width==960&&platform::surfacePixels(back).height==600,"original map back buffer unchanged");
+    std::fill_n(screen(),width()*height(),0x07e0);markDirty(width()*height());
+    SDL_Delay(6);present();
+    check(!presented&&lastPresentedPictureTime()==shownBefore,"no map frame submitted during handoff");
     takeMargin();check(width()==900&&height()==600,"deferred new Auto width applies only after battle");
+    SDL_Delay(6);present();
+    check(!presented&&lastPresentedPictureTime()==shownBefore,"no partial resize frame submitted");
+    std::fill_n(screen(),width()*height(),0x001f);markDirty(width()*height());
+    platform::holdScenePresentation(false);
+    for(int attempt=0;attempt<40&&!presented;++attempt){ SDL_Delay(5);present(); }
+    check(presented==1&&lastPresentedPictureTime()!=shownBefore,"only complete destination submitted");
+    SDL_Delay(5);present();check(presented==1,"clean destination not repeatedly presented");
+    platform::system::pictureShown=nullptr;
+    std::puts("Direct scene handoff: 0 intermediate presents, 1 complete destination");
     platform::releaseSurface(next);platform::releaseSurface(back);
 }
 void bmpHeight(const std::string& path,i32 expected) {

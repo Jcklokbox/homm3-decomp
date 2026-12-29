@@ -1,4 +1,5 @@
 #include "exec.h"
+#include "battlescenarioexit.h"
 
 #include "advmgr.h"
 #include "adventuremapwindow.h"
@@ -179,11 +180,22 @@ void executive::CallManager(baseManager* newManager)
                 ShutDown((*GameText)[GENERAL_TEXT_ADD_MANAGER_ERROR]);
             try {
                 MainLoop();
+            } catch (const battleexit::Request&) {
+                // A nested caller may already have removed this manager.
+                // It is never reopened solely to be immediately destroyed.
+                if(newManager->status != baseManager::STATUS_INACTIVE)
+                    RemoveManager(newManager);
+                throw;
             } catch (...) {
                 RemoveManager(newManager);
                 throw;
             }
             RemoveManager(newManager);
+        } catch (const battleexit::Request&) {
+            // Scenario replacement is not a return to the saved scene.
+            // Keep the adventure window suspended for outer session cleanup;
+            // do not wake its widgets, redraw, or reopen a previous manager.
+            throw;
         } catch (...) {
             if (saved == gpAdvManager) {
                 gpAdvManager->status = baseManager::STATUS_ACTIVE;

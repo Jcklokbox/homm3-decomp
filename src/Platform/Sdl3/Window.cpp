@@ -286,6 +286,7 @@ i32 g_height = kHeight;
 // Texture, shader and CPU pixels form one presentation transaction. A
 // pending dirty frame is not allowed to observe their intermediate sizes.
 bool g_heightTransition = false;
+bool g_scenePresentationHeld = false;
 // Keep the proven legacy texture available for a no-allocation return.
 SDL_Texture* g_legacyTexture = nullptr;
 i32 g_legacyMargin = 0;
@@ -1665,7 +1666,7 @@ bool cameraFrameBatchActive()
 
 void present()
 {
-    if (g_heightTransition || cameraFrameBatchActive())
+    if (g_heightTransition || g_scenePresentationHeld || cameraFrameBatchActive())
         return;
     if (!g_dirty || !g_texture || host::currentTask() != host::kMainTask)
         return;
@@ -1841,6 +1842,12 @@ bool platform::isModifierDown(Modifier modifier)
 platform::ScreenPoint platform::pointerPosition()
 {
     return window::g_pointer;
+}
+
+void platform::holdScenePresentation(bool held)
+{
+    window::g_scenePresentationHeld=held;
+    if(!held) window::markDirty(window::width()*window::height());
 }
 
 bool platform::pointerOverWindow()

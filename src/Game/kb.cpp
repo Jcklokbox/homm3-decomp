@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform.h"
+#include "Platform/Window.h"
 
 #include "gamepad.h"
 #include "kb.h"
@@ -236,6 +237,9 @@ void ShowProgressBar()
                         gpWindowManager->screenBitmap, 0, 0, false);
         DrawProgressCount();
         gpWindowManager->UpdatePicture();
+        // Restart's first complete destination is the normal loading screen.
+        if(battleexit::handoff.destinationReady())
+            platform::holdScenePresentation(false);
     }
 }
 
@@ -697,19 +701,19 @@ bool CanExitBattleScenario()
 
 void RequestBattleScenarioExit(i32 mainMenuCommand)
 {
-    switch (mainMenuCommand) {
-    case TMainMenu::LOAD_GAME_ID:
-        battleexit::raise(battleexit::Action::Load, battleExitContext());
-        break;
-    case TMainMenu::RESTART_ID:
-        battleexit::raise(battleexit::Action::Restart, battleExitContext());
-        break;
-    case TMainMenu::MAIN_MENU_ID:
-        battleexit::raise(battleexit::Action::MainMenu, battleExitContext());
-        break;
-    default:
-        break;
+    battleexit::Action action;
+    switch(mainMenuCommand) {
+    case TMainMenu::LOAD_GAME_ID: action=battleexit::Action::Load; break;
+    case TMainMenu::RESTART_ID: action=battleexit::Action::Restart; break;
+    case TMainMenu::MAIN_MENU_ID: action=battleexit::Action::MainMenu; break;
+    default: return;
     }
+    const auto context=battleExitContext();
+    if(!battleexit::handoff.begin(action,context)) return;
+    // No old scene becomes visible during synchronous ownership teardown,
+    // including the mandatory restoration of the legacy framebuffer size.
+    platform::holdScenePresentation(true);
+    battleexit::raise(action,context);
 }
 
 i32 oldmain()
@@ -1026,10 +1030,16 @@ i32 oldmain()
             gbGoSolo = false;
             gpSoundManager->StopAllSamples(STOP_MUSIC_TOO);
             gpExec->RemoveManager(gpAdvManager);
-            gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, false);
+            const bool replacing=battleexit::handoff.departing();
+            if(!replacing)
+                gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, false);
 
             if (gGameCommand != TMainMenu::RESTART_ID)
                 RemoteCleanup();
+            if(replacing) {
+                gpWindowManager->isWaitingForFadeIn=false;
+                battleexit::handoff.cleanupComplete();
+            }
         }
 
         if (gbGameOver) {
