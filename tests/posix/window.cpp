@@ -12,6 +12,7 @@
 //     homm3_window <seconds> [full]
 #include "Platform/Focus.h"
 #include "Platform/Input.h"
+#include "Platform/Settings.h"
 #include "Platform/Window.h"
 
 #include "../../src/Platform/Host.h"
@@ -430,6 +431,70 @@ i32 main(i32 argc, char** argv)
     if (!setup.fullScreen && !followsItsShape(windows[0])) {
         std::fprintf(stderr, "the screen does not follow the window's shape\n");
         return 1;
+    }
+    if (std::atoi(argv[1]) == 0 && platform::graphicsSettingsAvailable()) {
+        using platform::GraphicsFilter;
+        check(platform::setGraphicsFilter(GraphicsFilter::Nearest)
+              && platform::graphicsFilter() == GraphicsFilter::Nearest
+              && platform::effectiveGraphicsFilter() == GraphicsFilter::Nearest,
+              "graphics settings: switch immediately to nearest");
+        drawPicture();
+        platform::window::presentStanding();
+        check(platform::setGraphicsFilter(GraphicsFilter::Linear)
+              && platform::effectiveGraphicsFilter() == GraphicsFilter::Linear,
+              "graphics settings: switch immediately to linear");
+        drawPicture();
+        platform::window::presentStanding();
+        platform::Settings settings;
+        bool read = platform::openSettingsToRead(
+            "Software\\New World Computing\\Heroes III Complete\\New World", &settings);
+        i32 saved = -1;
+        if (read) {
+            u32 size = sizeof(saved);
+            read = platform::readSetting(settings, "Picture filter", &saved, &size)
+                && size == sizeof(saved);
+            platform::closeSettings(settings);
+        }
+        check(read && saved == static_cast<i32>(GraphicsFilter::Linear),
+              "graphics settings: filter persisted");
+        check(!platform::setGraphicsFilter(static_cast<GraphicsFilter>(99))
+              && platform::graphicsFilter() == GraphicsFilter::Linear,
+              "graphics settings: invalid filter rejected");
+        check(platform::setGraphicsFilter(GraphicsFilter::Fsr)
+              && platform::graphicsFilter() == GraphicsFilter::Fsr,
+              "graphics settings: restore FSR request, allowing fallback");
+        drawPicture();
+        platform::window::presentStanding();
+#if HOMM3_WIDE_SCREEN
+        const i32 before = platform::window::width();
+        check(platform::setGraphicsWidthSetting(960)
+              && platform::graphicsWidthSetting() == 960
+              && platform::window::width() == before,
+              "graphics settings: width remains unchanged until safe fit");
+        platform::takeWindowMargin();
+        check(platform::window::width() == 960,
+              "graphics settings: fixed 960x600 applied");
+        read = platform::openSettingsToRead(
+            "Software\\New World Computing\\Heroes III Complete\\New World", &settings);
+        saved = -1;
+        if (read) {
+            u32 size = sizeof(saved);
+            read = platform::readSetting(settings, "Source width", &saved, &size)
+                && size == sizeof(saved);
+            platform::closeSettings(settings);
+        }
+        check(read && saved == 960, "graphics settings: width persisted");
+        check(!platform::setGraphicsWidthSetting(1062) && platform::graphicsWidthSetting() == 960,
+              "graphics settings: unsupported width rejected");
+        check(platform::setGraphicsWidthSetting(0), "graphics settings: restore automatic width");
+        platform::takeWindowMargin();
+        check(platform::window::width() == before && platform::graphicsWidthSetting() == 0,
+              "graphics settings: automatic width restored");
+        drawPicture();
+        platform::window::presentStanding();
+#endif
+        if (g_wrong)
+            return 1;
     }
     i32 width = 0, height = 0, pixelWidth = 0, pixelHeight = 0;
     SDL_GetWindowSize(windows[0], &width, &height);

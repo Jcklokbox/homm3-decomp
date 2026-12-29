@@ -5,10 +5,10 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libswresample libavutil)
 set(HOMM3_PLATFORM_LIBRARIES SDL3::SDL3 PkgConfig::FFMPEG Threads::Threads)
 include("${CMAKE_CURRENT_LIST_DIR}/../Desktop/Sources.cmake")
-set(HOMM3_PLATFORM_SOURCES Linux/System.cpp ${HOMM3_DESKTOP_SOURCES})
+set(HOMM3_PLATFORM_SOURCES Linux/System.cpp Sdl3/PixelArt.cpp ${HOMM3_DESKTOP_SOURCES})
 
 # Options for the C++ of the whole build, and for the shared game sources.
-set(HOMM3_PLATFORM_CXX "")
+set(HOMM3_PLATFORM_CXX -DHOMM3_PIXEL_ART -DHOMM3_DESKTOP_GRAPHICS_FILTER)
 set(HOMM3_PLATFORM_GAME_CXX "")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86_64|AMD64)$")
   set(HOMM3_PLATFORM_GAME_CXX -msse2 -mfpmath=sse)

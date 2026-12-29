@@ -3,6 +3,8 @@
 #include "../Window.h"
 #include "Platform/Focus.h"
 #include "Platform/Input.h"
+#include "Platform/Settings.h"
+#include "Platform/Window.h"
 
 #include "../Controls.h"
 #include "../Focus.h"
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -207,6 +210,69 @@ std::uint32_t typedBy(const SDL_KeyboardEvent& event)
 SDL_Window* g_window = nullptr;
 SDL_Renderer* g_renderer = nullptr;
 SDL_Texture* g_texture = nullptr;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+GraphicsFilter g_pictureFilter = GraphicsFilter::Fsr;
+GraphicsFilter g_effectiveFilter = GraphicsFilter::Nearest;
+GraphicsFilter g_fallbackFilter = GraphicsFilter::Nearest;
+i32 g_graphicsWidth = 0;
+bool g_ignoreWidthOverride = false;
+i32 g_toldMargin = -1;
+const char* const kGraphicsKey = "Software\\New World Computing\\Heroes III Complete\\New World";
+
+bool validFilter(GraphicsFilter filter)
+{
+    return filter >= GraphicsFilter::Fsr && filter <= GraphicsFilter::Nearest;
+}
+
+bool validGraphicsWidth(i32 value)
+{
+    return value == 0 || value == 800 || value == 960 || value == 1060;
+}
+
+void loadFilter()
+{
+    g_graphicsWidth = 0;
+    g_ignoreWidthOverride = false;
+    g_toldMargin = -1;
+    g_pictureFilter = GraphicsFilter::Fsr;
+    Settings key;
+    if (openSettingsToRead(kGraphicsKey, &key)) {
+        i32 number = 0;
+        u32 size = sizeof(number);
+        if (readSetting(key, "Picture filter", &number, &size) && size == sizeof(number)
+            && validFilter(static_cast<GraphicsFilter>(number)))
+            g_pictureFilter = static_cast<GraphicsFilter>(number);
+        number = -1;
+        size = sizeof(number);
+        if (readSetting(key, "Source width", &number, &size) && size == sizeof(number)
+            && validGraphicsWidth(number))
+            g_graphicsWidth = number;
+        closeSettings(key);
+    }
+    const std::string overridden = host::environment("HOMM3_SCALE");
+    if (overridden == "fsr")
+        g_pictureFilter = GraphicsFilter::Fsr;
+    else if (overridden == "pixelart")
+        g_pictureFilter = GraphicsFilter::PixelArt;
+    else if (overridden == "linear")
+        g_pictureFilter = GraphicsFilter::Linear;
+    else if (overridden == "nearest")
+        g_pictureFilter = GraphicsFilter::Nearest;
+    else if (!overridden.empty())
+        host::log("unknown HOMM3_SCALE '%s', using saved filter", overridden.c_str());
+}
+
+const char* filterName(GraphicsFilter filter)
+{
+    switch (filter) {
+    case GraphicsFilter::Fsr: return "FSR";
+    case GraphicsFilter::PixelArt: return "pixelart";
+    case GraphicsFilter::Linear: return "linear";
+    case GraphicsFilter::Nearest: return "nearest";
+    }
+    return "unknown";
+}
+#endif
 i32 g_margin = 0;
 i32 g_wantedMargin = 0;
 std::vector<std::uint16_t> g_screen(kGameWidth * kHeight);
@@ -495,10 +561,17 @@ void runRecording(Recording& recording, std::uint32_t now)
 // What says the margin of every window; none for one that follows it.
 std::optional<i32> fixedMargin()
 {
-    if (const char* width = std::getenv("HOMM3_SCREEN_WIDTH"); width && *width)
-        return marginOfWidth(std::atoi(width));
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!g_ignoreWidthOverride)
+#endif
+        if (const char* width = std::getenv("HOMM3_SCREEN_WIDTH"); width && *width)
+            return marginOfWidth(std::atoi(width));
     if (g_replay)
         return 0;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (g_graphicsWidth)
+        return marginOfWidth(g_graphicsWidth);
+#endif
     if (system::kWindow.shape == system::ScreenShape::Fixed)
         return 0;
     return std::nullopt;
@@ -545,7 +618,11 @@ const std::uint64_t kSizeRests = 200000000;  // nanoseconds
 void followWindow()
 {
     static i32 seen = -1;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    i32& told = g_toldMargin;
+#else
     static i32 told = -1;
+#endif
     static std::uint64_t since = 0;
     i32 w;
     i32 h;
@@ -839,6 +916,14 @@ bool startup(const std::string& replayPath, const std::string& recordPath,
             g_replayStart = host::ticks();
     }
     system::setSdlHints();
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    loadFilter();
+    // Prefer a shader-capable renderer even for a plain nearest/linear
+    // setting so the player can switch it on in System Options at any time.
+    if (!SDL_GetHint(SDL_HINT_RENDER_DRIVER))
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2,opengl,software");
+#endif
+
     // Fingers are no mouse here (Touch.h).
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
@@ -912,6 +997,39 @@ bool marginWaits()
 
 namespace {
 
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+void applyFilter()
+{
+    // SDL's software backend treats pixelart like nearest. Use truthful
+    // linear fallback there, rather than claiming the unavailable filter.
+    const char* rendererName = SDL_GetRendererName(g_renderer);
+    const bool software = rendererName && std::strcmp(rendererName, "software") == 0;
+    g_fallbackFilter = g_pictureFilter == GraphicsFilter::Nearest ? GraphicsFilter::Nearest
+        : ((g_pictureFilter == GraphicsFilter::Linear || software) ? GraphicsFilter::Linear
+                                                                  : GraphicsFilter::PixelArt);
+    const SDL_ScaleMode fallback = g_fallbackFilter == GraphicsFilter::Nearest ? SDL_SCALEMODE_NEAREST
+        : (g_fallbackFilter == GraphicsFilter::Linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART);
+    SDL_SetTextureScaleMode(g_texture, fallback);
+    destroyPixelArt(g_art);
+    g_art = nullptr;
+    g_effectiveFilter = g_fallbackFilter;
+    if (g_pictureFilter == GraphicsFilter::Fsr) {
+        g_art = makePixelArt(g_renderer, width(), kHeight, PictureFilter::Fsr);
+        if (g_art)
+            g_effectiveFilter = GraphicsFilter::Fsr;
+    }
+    if (!g_art && (g_pictureFilter == GraphicsFilter::Fsr || g_pictureFilter == GraphicsFilter::PixelArt)) {
+        g_art = makePixelArt(g_renderer, width(), kHeight, PictureFilter::PixelArt);
+        if (g_art)
+            g_effectiveFilter = GraphicsFilter::PixelArt;
+    }
+    host::log("picture scaling: %s (%s; requested %s)", filterName(g_effectiveFilter),
+              g_art ? "shader" : "SDL texture", filterName(g_pictureFilter));
+    g_dirty = true;
+    g_exposed = true;
+}
+#endif
+
 // The texture as wide as the screen, in the middle of the window.
 bool showWidth()
 {
@@ -925,12 +1043,16 @@ bool showWidth()
         host::report("window", "SDL_CreateTexture: %s", SDL_GetError());
         return false;
     }
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    applyFilter();
+#else
     SDL_SetTextureScaleMode(g_texture, system::kWindow.scaling);
 #ifdef HOMM3_PIXEL_ART
     destroyPixelArt(g_art);
     g_art = makePixelArt(g_renderer, width(), kHeight);
     if (!g_art)
         host::log("no pixel art, the picture is scaled by SDL");
+#endif
 #endif
     g_dirty = true;
     g_exposed = true;
@@ -1115,8 +1237,16 @@ bool isDue(std::uint64_t now)
 bool draw(const std::uint16_t* pixels)
 {
 #ifdef HOMM3_PIXEL_ART
-    if (g_art)
-        return updatePixelArt(*g_art, pixels) && SDL_RenderClear(g_renderer) && drawPixelArt(*g_art);
+    if (g_art) {
+        if (updatePixelArt(*g_art, pixels) && SDL_RenderClear(g_renderer) && drawPixelArt(*g_art))
+            return true;
+        host::log("picture shader failed; falling back to SDL texture scaling");
+        destroyPixelArt(g_art);
+        g_art = nullptr;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+        g_effectiveFilter = g_fallbackFilter;
+#endif
+    }
 #endif
     return SDL_UpdateTexture(g_texture, nullptr, pixels, screenPitch())
         && SDL_RenderClear(g_renderer)
@@ -1280,4 +1410,108 @@ bool platform::isModifierDown(Modifier modifier)
 platform::ScreenPoint platform::pointerPosition()
 {
     return window::g_pointer;
+}
+
+
+bool platform::graphicsSettingsAvailable()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    return true;
+#else
+    return false;
+#endif
+}
+
+platform::GraphicsFilter platform::graphicsFilter()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    return window::g_pictureFilter;
+#else
+    return GraphicsFilter::Nearest;
+#endif
+}
+
+platform::GraphicsFilter platform::effectiveGraphicsFilter()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    return window::g_effectiveFilter;
+#else
+    return GraphicsFilter::Nearest;
+#endif
+}
+
+bool platform::setGraphicsFilter(GraphicsFilter filter)
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!window::validFilter(filter) || !window::g_renderer || !window::g_texture
+        || host::currentTask() != host::kMainTask)
+        return false;
+    if (!SDL_FlushRenderer(window::g_renderer))
+        return false;
+    window::g_pictureFilter = filter;
+    window::applyFilter();
+    Settings key;
+    if (!window::g_replay && createSettings(window::kGraphicsKey, &key)) {
+        const i32 number = static_cast<i32>(filter);
+        writeNumber(key, "Picture filter", &number);
+        closeSettings(key);
+    }
+    return true;
+#else
+    (void)filter;
+    return false;
+#endif
+}
+
+
+i32 platform::graphicsWidthSetting()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!window::g_ignoreWidthOverride) {
+        if (const char* value = std::getenv("HOMM3_SCREEN_WIDTH"); value && *value) {
+            const i32 requested = std::atoi(value);
+            if (window::validGraphicsWidth(requested))
+                return requested;
+        }
+    }
+    return window::g_graphicsWidth;
+#else
+    return 0;
+#endif
+}
+
+bool platform::setGraphicsWidthSetting(i32 width)
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!window::validGraphicsWidth(width) || !window::g_renderer
+        || host::currentTask() != host::kMainTask)
+        return false;
+    i32 target = window::marginOfWidth(width);
+    if (width == 0 && !window::g_replay) {
+        i32 w = 0, h = 0;
+        if (!SDL_GetRenderOutputSize(window::g_renderer, &w, &h) || h <= 0)
+            return false;
+        target = window::marginFor(w, h);
+    }
+    window::g_graphicsWidth = width;
+    window::g_ignoreWidthOverride = true;
+    if (!window::g_replay) {
+        // The recorded Screen action is consumed by the usual window path;
+        // adopting the margin remains subject to the game's modal guards.
+        window::g_toldMargin = target;
+        ReplayAction action;
+        action.kind = ReplayAction::Kind::Screen;
+        action.width = window::kGameWidth + 2 * target;
+        window::hostInput(action);
+        Settings key;
+        if (createSettings(window::kGraphicsKey, &key)) {
+            writeNumber(key, "Source width", &width);
+            closeSettings(key);
+        }
+    }
+    return true;
+#else
+    (void)width;
+    return false;
+#endif
 }

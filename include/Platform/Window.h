@@ -45,6 +45,21 @@ i32 windowMargin();
 bool windowMarginWaits();
 void takeWindowMargin();
 
+// Optional graphics settings of the desktop compositor. The requested mode
+// is remembered locally. On hardware without a shader the effective mode
+// may be simpler; setting either mode never changes the game's logical size.
+enum class GraphicsFilter : i32 { Fsr, PixelArt, Linear, Nearest };
+bool graphicsSettingsAvailable();
+GraphicsFilter graphicsFilter();
+GraphicsFilter effectiveGraphicsFilter();
+bool setGraphicsFilter(GraphicsFilter filter);
+// 0 follows the window shape; the other supported values are fixed source
+// widths (always 600 high). The game adopts a pending width at its next safe
+// FitScreen boundary, which cannot occur under the graphics dialog.
+i32 graphicsWidthSetting();
+bool setGraphicsWidthSetting(i32 width);
+
+
 // The window system's own pointer. The calls are counted, and it shows
 // while there are no more to hide it than to show it.
 void PLATFORM_CALL showSystemPointer(bool visible);

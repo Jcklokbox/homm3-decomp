@@ -35,9 +35,12 @@ private:
                       const char* fontName, font::TColor color,
                       u32 justify);
     void ShowLanguage();
+    void ShowGraphicsOptions();
+    void ShowGraphicsMode();
 
     std::vector<std::pair<textWidget*, i32> > m_labels;
     textButton* m_languageButton;
+    textButton* m_graphicsButton;
     // The adventure window's help text on its status line when this window
     // opened, or -1.
     i32 m_adventureHelp;
@@ -90,7 +93,8 @@ public:
         ANIMATE_SPELLBOOK_ID = 242,
         LANGUAGE_ID = 243,
         PREVIOUS_LANGUAGE_ID = 244,
-        NEXT_LANGUAGE_ID = 245
+        NEXT_LANGUAGE_ID = 245,
+        GRAPHICS_ID = 246
     };
 
     enum { NWIDGETS = 44 };

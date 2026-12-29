@@ -46,7 +46,9 @@ A change starts on the branch that owns it and follows the solid arrows from the
 
 With the pointer over the adventure map, scroll up to zoom in or down to
 zoom out: 50%, 75%, **100%** (initial), 125%, 150%, 200%. Zoom uses discrete
-steps and nearest-neighbor scaling, not a camera animation. It tries to keep the
+steps with area averaging when reducing and sharp interpolation when enlarging;
+it is not a camera animation. Set `HOMM3_MAP_FILTER=nearest` for the old map
+resampler. It tries to keep the
 world pixel under the pointer in place, limited at the map edges. The zoomed-out
 view draws more terrain tiles rather than shrinking a screenshot of the old view.
 
@@ -55,6 +57,22 @@ their normal size. The minimap outline follows the visible area. Zoom does not
 expand spell range, alter movement rules or change the save format. The wheel
 does nothing over the HUD or a dialog, while a hero is moving, or outside your
 turn. The separate View World window retains its original controls.
+
+## Graphics settings (Linux)
+
+Use **System Options → Graphics** during the game to select FSR 1, Pixel Art,
+Linear or Nearest. FSR 1 uses AMD's EASU reconstruction and RCAS sharpening on
+a compatible OpenGL ES renderer; it is a spatial upscaler, not a change to the
+game's artwork. If a GPU rejects the shader, the dialog reports the actual
+fallback filter. The renderer and map still draw the original RGB565 game
+frame; FSR cannot restore colors or detail absent from it.
+
+The same menu selects the source screen width (Auto, 800, 960 or 1060 pixels).
+The height remains 600; source-size changes take effect after the option window
+closes and the game can safely resize. Settings are stored in the player's
+folder. Existing towns, battles, dialogs and saves are unchanged. Environment
+overrides for one launch: `HOMM3_SCALE=fsr|pixelart|linear|nearest`,
+`HOMM3_MAP_FILTER=nearest`, `HOMM3_SCREEN_WIDTH=960`.
 
 ## Play on Linux
 

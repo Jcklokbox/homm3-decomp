@@ -7,6 +7,7 @@
 #include "border.h"
 #include "button.h"
 #include "cmbtmgr.h"
+#include "dialogbox.h"
 #include "exec.h"
 #include "game.h"
 #include "iconwdgt.h"
@@ -26,6 +27,7 @@
 #include "textwdgt.h"
 #include "widget.h"
 #include "winmgr.h"
+#include "Platform/Window.h"
 
 // When this window opens, the adventure screen's status line shows a copy
 // of one of the adventure window's help texts, the hint of the button that
@@ -43,6 +45,180 @@ static i32 shownAdventureHelp()
     }
     return -1;
 }
+
+namespace {
+
+using platform::GraphicsFilter;
+
+const char* graphicsFilterName(GraphicsFilter filter)
+{
+    switch (filter) {
+    case GraphicsFilter::Fsr: return language::Tr("graphics.filter.fsr");
+    case GraphicsFilter::PixelArt: return language::Tr("graphics.filter.pixel_art");
+    case GraphicsFilter::Linear: return language::Tr("graphics.filter.linear");
+    case GraphicsFilter::Nearest: return language::Tr("graphics.filter.nearest");
+    }
+    return language::Tr("graphics.filter.nearest");
+}
+
+// The selection is deliberately staged rather than previewed. Cancel and the
+// existing network/turn-expiry paths therefore never touch the renderer or
+// the saved setting. All art below is the game's ordinary dialog skin.
+class TGraphicsOptionsDialog : public TDialogBox {
+    static constexpr i32 dialogWidth = 384;
+    static constexpr i32 dialogHeight = HOMM3_WIDE_SCREEN ? 384 : 320;
+    static constexpr i32 firstFilter = 1000;
+    static constexpr i32 filterCount = 4;
+    static constexpr i32 widthButton = 1004;
+    static constexpr i32 widthPrevious = 1005;
+    static constexpr i32 widthNext = 1006;
+    static constexpr i32 widths[] = { 0, 800, 960, 1060 };
+    static constexpr i32 widthCount = sizeof(widths) / sizeof(widths[0]);
+    GraphicsFilter m_selected;
+    i32 m_widthIndex = 0;
+    textButton* m_widthButton = nullptr;
+    bool m_accepted = false;
+
+    void add(widget* item)
+    {
+        Widgets.push_back(item);
+        AddWidget(item, APPEND_PRIORITY);
+    }
+
+    void refreshSelection()
+    {
+        for (i32 index = 0; index < filterCount; ++index) {
+            const widget::ECommands selected = index == static_cast<i32>(m_selected)
+                ? widget::WIDGET_SET_STATUS : widget::WIDGET_CLEAR_STATUS;
+            GetWidget(firstFilter + index)->send_message(selected, widget::WIDGET_DIMMED_NODRAW);
+        }
+    }
+
+    void refreshWidth()
+    {
+        if (!m_widthButton)
+            return;
+        char text[128];
+        if (widths[m_widthIndex] == 0)
+            m_widthButton->SetText(language::Tr("graphics.width.auto"));
+        else {
+            language::FormatText(text, language::Tr("graphics.width.dimensions"),
+                                 widths[m_widthIndex], SCREEN_HEIGHT);
+            m_widthButton->SetText(text);
+        }
+    }
+
+    i32 finish(message& msg, bool accepted)
+    {
+        m_accepted = accepted;
+        gpWindowManager->dialogReturn = accepted ? DIALOG_RETURN_OK : DIALOG_RETURN_CANCEL;
+        msg.id = MESSAGE_WIDGET;
+        msg.codeX = msg.codeY = widget::WIDGET_END_DIALOG;
+        return MESSAGE_DISPATCH_FORWARD;
+    }
+
+public:
+    TGraphicsOptionsDialog()
+        : TDialogBox((SCREEN_WIDTH - dialogWidth) / 2, (SCREEN_HEIGHT - dialogHeight) / 2,
+                     dialogWidth, dialogHeight, SAVEBACK | DROP_SHADOW),
+          m_selected(platform::graphicsFilter())
+    {
+        // Like the normal dialog, color the frame for the local player.
+        if (gpGame->GetLocalPlayer()) {
+            for (i32 id = beginID; id <= endID; ++id)
+                BroadcastMessage(MESSAGE_WIDGET, widget::WIDGET_SET_PLAYER_PALETTE_COLORS,
+                                 id, gpGame->GetLocalPlayerGamePos());
+        }
+        const u32 centered = font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED;
+        add(new textWidget(20, 23, 344, 30, language::Tr("graphics.title"),
+                           "bigfont.fnt", font::HEADING, NO_WIDGET_ID, centered));
+        char description[256];
+        if (platform::graphicsFilter() == platform::effectiveGraphicsFilter()) {
+            language::FormatText(description, language::Tr("graphics.current"),
+                                 graphicsFilterName(platform::effectiveGraphicsFilter()));
+        } else {
+            language::FormatText(description, language::Tr("graphics.current_fallback"),
+                                 graphicsFilterName(platform::effectiveGraphicsFilter()),
+                                 graphicsFilterName(platform::graphicsFilter()));
+        }
+        add(new textWidget(20, 57, 344, 20, description, "medfont.fnt", font::PRIMARY,
+                           NO_WIDGET_ID, centered));
+        language::FormatText(description, language::Tr("graphics.source_resolution"),
+                             canvasWidth(), SCREEN_HEIGHT);
+        add(new textWidget(20, 81, 344, 20, description, "smalfont.fnt", font::PRIMARY,
+                           NO_WIDGET_ID, centered));
+
+        for (i32 index = 0; index < filterCount; ++index)
+            add(new textButton(92, 110 + 30 * index, 200, 20, firstFilter + index,
+                               "gspbutt.def", graphicsFilterName(static_cast<GraphicsFilter>(index)),
+                               "medfont.fnt", button::eButtonNormal, button::eButtonSelected,
+                               false, 0, widget::BUTTON, font::PRIMARY));
+        refreshSelection();
+        if (HOMM3_WIDE_SCREEN) {
+            const i32 currentWidth = platform::graphicsWidthSetting();
+            for (i32 index = 0; index < widthCount; ++index)
+                if (currentWidth == widths[index])
+                    m_widthIndex = index;
+            add(new textWidget(20, 229, 344, 20, language::Tr("graphics.width.title"),
+                               "medfont.fnt", font::HEADING, NO_WIDGET_ID, centered));
+            m_widthButton = new textButton(92, 253, 200, 20, widthButton, "gspbutt.def",
+                                          "", "medfont.fnt", button::eButtonNormal,
+                                          button::eButtonSelected, false, 0,
+                                          widget::BUTTON, font::PRIMARY);
+            refreshWidth();
+            add(m_widthButton);
+            add(new button(74, 251, 11, 24, widthPrevious, "adoplfa.def"));
+            add(new button(299, 251, 11, 24, widthNext, "adoprta.def"));
+            add(new textWidget(20, 284, 344, 18, language::Tr("graphics.width.deferred"),
+                               "smalfont.fnt", font::PRIMARY, NO_WIDGET_ID, centered));
+        }
+        add(new button(110, dialogHeight - 60, DIALOG_BUTTON_WIDTH, DIALOG_BUTTON_HEIGHT,
+                       DIALOG_RETURN_OK, "iOkay.def", button::eButtonNormal,
+                       button::eButtonSelected, false, KEYCODE_ENTER));
+        add(new button(210, dialogHeight - 60, DIALOG_BUTTON_WIDTH, DIALOG_BUTTON_HEIGHT,
+                       DIALOG_RETURN_CANCEL, "iCancel.def", button::eButtonNormal,
+                       button::eButtonSelected, false, KEYCODE_ESCAPE));
+    }
+
+    i32 handle_message(message& msg) override
+    {
+        // TSystemOptionsWindow is already a network popup, but the nested
+        // dialog must also respect a lost turn or an abort while it is open.
+        if (g_turnDuration.IsExpired())
+            return finish(msg, false);
+        if (gbRemoteOn) {
+            CNetMsgHandler* handler = pDPlay->GetNetMsgHandler();
+            if (handler) {
+                bool received = false;
+                handler->CheckHandleNet(true, &received);
+                if (received && handler->GetAbortPopupMsg())
+                    return finish(msg, false);
+            }
+        }
+        if (msg.id == MESSAGE_WIDGET && msg.codeX == widget::WIDGET_DESELECT) {
+            if (msg.codeY == DIALOG_RETURN_OK || msg.codeY == DIALOG_RETURN_CANCEL)
+                return finish(msg, msg.codeY == DIALOG_RETURN_OK);
+            if (msg.codeY >= firstFilter && msg.codeY < firstFilter + filterCount) {
+                m_selected = static_cast<GraphicsFilter>(msg.codeY - firstFilter);
+                refreshSelection();
+                DrawWindow(true);
+            } else if (m_widthButton && (msg.codeY == widthButton || msg.codeY == widthPrevious
+                                        || msg.codeY == widthNext)) {
+                const i32 step = msg.codeY == widthPrevious ? widthCount - 1 : 1;
+                m_widthIndex = (m_widthIndex + step) % widthCount;
+                refreshWidth();
+                DrawWindow(true);
+            }
+        }
+        return MESSAGE_DISPATCH_CONSUME;
+    }
+
+    bool accepted() const { return m_accepted; }
+    GraphicsFilter selection() const { return m_selected; }
+    i32 widthSelection() const { return widths[m_widthIndex]; }
+};
+
+} // namespace
 
 // The options menu applies changes as the player makes them. DoModal
 // writes the preferences when the window closes and sends any change
@@ -200,6 +376,15 @@ TSystemOptionsWindow::TSystemOptionsWindow()
             415, 241, 11, 24, NEXT_LANGUAGE_ID, "adoprta.def"));
     }
 
+    m_graphicsButton = NULL;
+    if (platform::graphicsSettingsAvailable()) {
+        m_graphicsButton = new textButton(
+            301, 274, 108, 16, GRAPHICS_ID, "ovbutn3.def", "", "smalfont.fnt",
+            0, 1, false, 0, widget::BUTTON, font::PRIMARY);
+        ShowGraphicsMode();
+        Widgets.push_back(m_graphicsButton);
+    }
+
     for (std::vector<widget*>::iterator it = Widgets.begin(); it != Widgets.end(); ++it) {
         if (*it)
             AddWidget(*it, APPEND_PRIORITY);
@@ -329,9 +514,65 @@ void TSystemOptionsWindow::ShowLanguage()
         it->first->SetText((*GameText)[it->second]);
     if (m_languageButton)
         m_languageButton->SetText(language::Name(language::Current()));
+    ShowGraphicsMode();
     ReplaceBackground();
     DrawWindow(false);
     gpWindowManager->UpdateScreen();
+}
+
+void TSystemOptionsWindow::ShowGraphicsMode()
+{
+    if (!m_graphicsButton)
+        return;
+    char text[128];
+    language::FormatText(text, language::Tr("graphics.menu_button"),
+                         graphicsFilterName(platform::effectiveGraphicsFilter()));
+    m_graphicsButton->SetText(text);
+}
+
+void TSystemOptionsWindow::ShowGraphicsOptions()
+{
+    const GraphicsFilter before = platform::graphicsFilter();
+    const i32 widthBefore = platform::graphicsWidthSetting();
+    const i32 outerReturn = gpWindowManager->dialogReturn;
+    const auto wasInDialog = gbInDialog;
+    GraphicsFilter selected = before;
+    i32 widthSelected = widthBefore;
+    bool accepted = false;
+    // Let the nested modal restore its backdrop before changing presentation.
+    {
+        TGraphicsOptionsDialog graphics;
+        graphics.DoModal(false);
+        accepted = graphics.accepted();
+        selected = graphics.selection();
+        if (HOMM3_WIDE_SCREEN)
+            widthSelected = graphics.widthSelection();
+    }
+    gbInDialog = wasInDialog;
+    gpWindowManager->dialogReturn = outerReturn;
+    if (accepted && (selected != before || selected != platform::effectiveGraphicsFilter())) {
+        if (!platform::setGraphicsFilter(selected)) {
+            NormalDialog(language::Tr("graphics.change_failed"), NORMAL_DIALOG_DEFAULT);
+        } else if (platform::effectiveGraphicsFilter() != selected) {
+            char text[256];
+            language::FormatText(text, language::Tr("graphics.fallback"),
+                                 graphicsFilterName(platform::effectiveGraphicsFilter()));
+            NormalDialog(text, NORMAL_DIALOG_DEFAULT);
+        }
+        // NormalDialog has its own return value; it must not close this one.
+        gbInDialog = wasInDialog;
+        gpWindowManager->dialogReturn = outerReturn;
+    }
+    // The existing safe FitScreen path applies the new size only after the
+    // system options and any other modal window leave the adventure map.
+    if (accepted && widthSelected != widthBefore) {
+        if (!platform::setGraphicsWidthSetting(widthSelected))
+            NormalDialog(language::Tr("graphics.width.change_failed"), NORMAL_DIALOG_DEFAULT);
+        gbInDialog = wasInDialog;
+        gpWindowManager->dialogReturn = outerReturn;
+    }
+    ShowGraphicsMode();
+    DrawWindow(true);
 }
 
 TSystemOptionsWindow::~TSystemOptionsWindow()
@@ -437,6 +678,9 @@ i32 TSystemOptionsWindow::WindowHandler(message& msg)
                      || msg.codeY == TMainMenu::RESTART_ID
                      || msg.codeY == DIALOG_RETURN_OK)
                 exitFlag = true;
+
+            else if (msg.codeY == GRAPHICS_ID && m_graphicsButton)
+                ShowGraphicsOptions();
 
             else if (msg.codeY == LANGUAGE_ID
                      || msg.codeY == PREVIOUS_LANGUAGE_ID

@@ -6,6 +6,7 @@
 #include "includes.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <stdio.h>
 #include <string.h>
@@ -3643,12 +3644,18 @@ void advManager::CompleteDraw(i32 start_x, i32 start_y, i32 z, bool bForceDraw, 
         g_zoomDrawingTarget = nullptr;
         g_zoomDrawingView = nullptr;
 
-        // Match the transform used by mouse picking. Nearest neighbor keeps
-        // the original pixel-art palette and doesn't blend the shroud or UI.
+        // Keep the original camera/picking transform. The color filter
+        // averages or interpolates only inside the adventure viewport.
+        // HOMM3_MAP_FILTER=nearest is the original pixel-art behavior.
+        static const mapzoom::Filter filter = [] {
+            const char* choice = std::getenv("HOMM3_MAP_FILTER");
+            return choice && strcmp(choice, "nearest") == 0
+                ? mapzoom::Filter::Nearest : mapzoom::Filter::Quality;
+        }();
         mapzoom::blit(zoom, mapViewWidth(), ADVENTURE_VIEW_HEIGHT,
             [](i32 y) { return g_zoomPicture->GetMap(0, ADVENTURE_VIEW_TOP + y); },
             [](i32 y) { return gpWindowManager->screenBitmap->GetMap(
-                            mapViewLeft(), ADVENTURE_VIEW_TOP + y); });
+                            mapViewLeft(), ADVENTURE_VIEW_TOP + y); }, filter);
     } else {
         // Draw one extra tile on each edge for scrolling.
         const RECT squares = { -1, -1, tileView().columns, ADV_TILE_ROWS };

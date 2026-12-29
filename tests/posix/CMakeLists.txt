@@ -39,6 +39,18 @@ target_include_directories(homm3_map_zoom_tests PRIVATE "${PROJECT_SOURCE_DIR}/i
 homm3_port_cpp(homm3_map_zoom_tests)
 add_test(NAME map_zoom COMMAND homm3_map_zoom_tests)
 
+# Actual EASU/RCAS GPU output against independent scalar FP64 math, with
+# clamped border pixels and a resized intermediate. Skips if this Linux
+# machine has no usable offscreen OpenGL ES renderer.
+if(HOMM3_PLATFORM STREQUAL "Linux")
+  add_executable(homm3_fsr_tests fsr.cpp)
+  target_link_libraries(homm3_fsr_tests PRIVATE Platform)
+  homm3_port_cpp(homm3_fsr_tests)
+  add_test(NAME fsr COMMAND homm3_fsr_tests)
+  set_tests_properties(fsr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+endif()
+
 # The order of names and the absolute form of paths, as in the runtime that
 # the original called.
 add_executable(homm3_names names.cpp)

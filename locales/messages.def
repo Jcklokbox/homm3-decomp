@@ -19,6 +19,24 @@ HOMM3_MESSAGE("kingdom.elementals", "Elementals")
 HOMM3_MESSAGE("quest.place.underground", " underground")
 HOMM3_MESSAGE("town.view.income", "\n\nIncome:\n")
 
+// Graphics settings added by the port, not part of retail language packs.
+HOMM3_MESSAGE("graphics.menu_button", "Graphics: %s")
+HOMM3_MESSAGE("graphics.title", "Graphics settings")
+HOMM3_MESSAGE("graphics.filter.fsr", "FSR 1")
+HOMM3_MESSAGE("graphics.filter.pixel_art", "Pixel art")
+HOMM3_MESSAGE("graphics.filter.linear", "Linear")
+HOMM3_MESSAGE("graphics.filter.nearest", "Nearest")
+HOMM3_MESSAGE("graphics.current", "Active filter: %s")
+HOMM3_MESSAGE("graphics.current_fallback", "Active: %s (requested: %s)")
+HOMM3_MESSAGE("graphics.source_resolution", "Source resolution: %dx%d")
+HOMM3_MESSAGE("graphics.change_failed", "Could not change or save the graphics filter.")
+HOMM3_MESSAGE("graphics.fallback", "The selected filter is unavailable on this renderer. Active filter: %s.")
+HOMM3_MESSAGE("graphics.width.title", "Virtual screen size")
+HOMM3_MESSAGE("graphics.width.auto", "Automatic")
+HOMM3_MESSAGE("graphics.width.dimensions", "%dx%d")
+HOMM3_MESSAGE("graphics.width.deferred", "Size changes after closing the menu.")
+HOMM3_MESSAGE("graphics.width.change_failed", "Could not save the screen size.")
+
 // Campaigns and the end of a game.
 HOMM3_MESSAGE("campaign.select.title", "Select a Campaign")
 HOMM3_MESSAGE("ending.monsters_defeated",

@@ -11,10 +11,12 @@ struct SDL_Renderer;
 namespace platform::window {
 
 struct PixelArt;
+enum class PictureFilter { PixelArt, Fsr };
 
 // Null where the renderer is not OpenGL ES 2 or the GPU refuses. Nothing else
 // may be drawn with this renderer then but SDL_RenderClear.
-PixelArt* makePixelArt(SDL_Renderer* renderer, i32 width, i32 height);
+PixelArt* makePixelArt(SDL_Renderer* renderer, i32 width, i32 height,
+                       PictureFilter filter = PictureFilter::PixelArt);
 void destroyPixelArt(PixelArt* art);
 
 // Pixels of 5, 6 and 5 bits, without gaps between the lines.
