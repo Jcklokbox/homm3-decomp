@@ -143,6 +143,14 @@ struct Layer {
             fill({r.x+4,95,64,1},0xffc5b67d);
         }
     }
+    // Replace only the two innermost bevel pixels. Outer decorative gold
+    // and every content pixel (portrait, health, text) are untouched.
+    void cardHover(int slot,u16 color) {
+        if(slot<0 || slot>=geometry.capacity()) return;
+        const auto r=geometry.card(slot);
+        const u32 edge[]={argb(color),argb(color)};
+        trim({r.x+2,r.y+2,r.width-4,r.height-4},edge);
+    }
     void health(int slot,int filled) {
         if(slot<0 || slot>=geometry.capacity()) return;
         auto r=geometry.card(slot);

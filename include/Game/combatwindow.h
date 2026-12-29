@@ -94,6 +94,7 @@ public:
     void DrawQueue(bool update);
     void SetQueueTargeting(bool active);
     const army* QueueArmyAt(i32 screenX, i32 screenY) const;
+    bool SetQueueCardHover(i32 x,i32 y,bool enabled);
 };
 
 #endif

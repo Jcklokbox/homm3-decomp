@@ -33,6 +33,7 @@ public:
     virtual bool ScrollQueue(i32) { return false; }
     virtual void PageQueue(i32) {}
     virtual const army* QueueArmyAt(i32, i32) const { return nullptr; }
+    virtual bool SetQueueCardHover(i32, i32, bool) { return false; }
 };
 
 class TCombatControlSubWindow : public type_combat_sub_window {
@@ -54,6 +55,7 @@ public:
     bool ScrollQueue(i32 delta) override;
     void PageQueue(i32 delta) override;
     const army* QueueArmyAt(i32 x, i32 y) const override;
+    bool SetQueueCardHover(i32 x,i32 y,bool enabled) override;
 };
 
 class TCombatPlacementSubWindow : public type_combat_sub_window {

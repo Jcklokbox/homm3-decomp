@@ -571,6 +571,8 @@ void TCombatWindow::DrawQueue(bool update)
     if (update && !gpWindowManager->IsTopWindow(this))
         return;
     const bool chat=m_queueChatActive || (m_chatEdit && m_chatEdit->focus);
+    if(chat || m_queueTargeting || !QueueEnabled())
+        SetQueueCardHover(0,0,false);
     const bool show=QueueEnabled() && (height>SCREEN_HEIGHT || (!chat && !m_queuePriority && !m_queueTargeting))
         && !gpCombatManager->InPlacementPhase && !gpCombatManager->bBattleOver;
     m_controlSubWindow->RefreshQueue(show,!chat,update);
@@ -581,6 +583,11 @@ void TCombatWindow::SetQueueTargeting(bool active)
     m_queueTargeting=active;
     m_queuePriority=false;
     DrawQueue(true);
+}
+
+bool TCombatWindow::SetQueueCardHover(i32 x,i32 y,bool enabled)
+{
+    return m_controlSubWindow && m_controlSubWindow->SetQueueCardHover(x,y,enabled);
 }
 
 const army* TCombatWindow::QueueArmyAt(i32 x,i32 y) const

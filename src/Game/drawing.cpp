@@ -489,31 +489,44 @@ void combatManager::SetupGridForArmy(const army* thisArmy)
 
 void combatManager::ClearQueueHover(bool redraw)
 {
-    if (!queueHoverArmy) return;
+    const bool cardChanged=mainWindow && mainWindow->SetQueueCardHover(0,0,false);
+    const bool fieldChanged=queueHoverArmy!=nullptr;
     queueHoverArmy = nullptr;
+    if(!fieldChanged && !cardChanged) return;
     // IncludeChangedPictures compares the exact same outline value used by
     // DrawToBuffer; it invalidates the previous outline as well as the new one.
-    if (redraw && bCombatShowIt && !IsQuickCombat() && !bBattleOver) {
-        ResetLimitCreature();
-        DrawFrame(true, true);
+    if (redraw && bCombatShowIt && !IsQuickCombat() && !bBattleOver
+        && mainWindow && gpWindowManager->IsTopWindow(mainWindow) && !mainWindow->IsAsleep()) {
+        if(fieldChanged) {
+            ResetLimitCreature();
+            DrawFrame(true, true);
+        } else mainWindow->DrawQueue(true);
     }
 }
 
 void combatManager::RefreshQueueHover()
 {
     const army* next = nullptr;
+    const auto point=platform::pointerPosition();
     if (!IsQuickCombat() && bCombatShowIt && !bBattleOver && !InPlacementPhase
         && gbForegroundApp && platform::pointerOverWindow() && !gbInDialog
         && !NoFocus::any() && !gbProcessingCombatAction && mainWindow
         && gpWindowManager->IsTopWindow(mainWindow) && !mainWindow->IsAsleep()) {
-        const auto point=platform::pointerPosition();
         next=mainWindow->QueueArmyAt(point.x,point.y);
-        if(next==m_selectorArmy || IsTurnQueueCurrent(next)) next=nullptr;
     }
-    if (queueHoverArmy==next) return;
+    const bool cardChanged=mainWindow && mainWindow->SetQueueCardHover(point.x,point.y,next!=nullptr);
+    if(next==m_selectorArmy || IsTurnQueueCurrent(next)) next=nullptr;
+    const bool canDraw=bCombatShowIt && !IsQuickCombat() && !bBattleOver
+        && mainWindow && gpWindowManager->IsTopWindow(mainWindow) && !mainWindow->IsAsleep();
+    if (queueHoverArmy==next) {
+        if(cardChanged && canDraw) mainWindow->DrawQueue(true);
+        return;
+    }
     queueHoverArmy=next;
-    ResetLimitCreature();
-    DrawFrame(true, true);
+    if(canDraw) {
+        ResetLimitCreature();
+        DrawFrame(true, true);
+    }
 }
 
 void combatManager::ClearHoverMovementRange()

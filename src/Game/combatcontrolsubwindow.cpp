@@ -316,6 +316,10 @@ class TCombatQueueWidget : public bitmapBorder {
     mutable std::vector<Raster> rasters; // native sprite raster cached for the life of this bar
     i32 page = 0;
     bool showCards=false;
+    i32 hoverSlot=-1;
+    u16 hoverColor=0;
+    i32 hoverX=0,hoverY=0;
+    bool hoverEnabled=false;
 
     queuecard::Rect Region() const { return {x,y,width,height}; }
     battlelayer::Geometry Geometry() const {
@@ -416,24 +420,45 @@ public:
         if (next.empty() || entries.empty() || next.front().stack!=entries.front().stack) page=0;
         entries=std::move(next);
         page=LimitPage(page);
+        SetHover(hoverX,hoverY,hoverEnabled);
         return true;
     }
     bool Empty() const { return entries.empty(); }
-    void SetVisibleCards(bool show) { showCards=show; }
+    void SetVisibleCards(bool show) {
+        showCards=show;
+        if(!show) SetHover(0,0,false);
+    }
     bool Previous() const { return page>0; }
     bool Next() const { return page+Capacity()<static_cast<i32>(entries.size()); }
     bool Scroll(i32 delta) {
         const i32 next=LimitPage(page+delta*Capacity());
         if (next==page) return false;
-        page=next; return true;
+        page=next; SetHover(hoverX,hoverY,hoverEnabled); return true;
+    }
+    i32 SlotAt(i32 sx,i32 sy) const {
+        if(!parentWindow || !showCards || !(status&WIDGET_DRAWN)) return -1;
+        return queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
     }
     const army* ArmyAt(i32 sx,i32 sy) const {
-        const i32 slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
-        if (!showCards || !(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
+        const i32 slot=SlotAt(sx,sy);
+        if (slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
         const Entry& e=entries[page+slot];
         return e.stack && e.stack->armyType==e.type && e.stack->numTroops>0
             && !e.stack->Is(creatureDead) && combatManager::ValidHex(e.stack->gridIndex)
             ? e.stack : nullptr;
+    }
+    bool SetHover(i32 sx,i32 sy,bool enabled) {
+        hoverX=sx;hoverY=sy;hoverEnabled=enabled;
+        const army* stack=enabled?ArmyAt(sx,sy):nullptr;
+        const i32 slot=stack?SlotAt(sx,sy):-1;
+        // A projected entry for the acting creature is still the same live
+        // creature. Color is independent of that entry's forecast offset.
+        const u16 color=stack?(gpCombatManager->m_selectorArmy==stack ||
+            gpCombatManager->IsTurnQueueCurrent(stack)
+            ?gGamePalette->Palette[0x60]:combatstyle::queueHoverColor):0;
+        const bool changed=slot!=hoverSlot || color!=hoverColor;
+        hoverSlot=slot;hoverColor=color;
+        return changed;
     }
     i32 Main(message& msg) override {
         // The queue is not a left-click widget. Only a real stack under a
@@ -470,6 +495,7 @@ public:
                 battlepaint::card(layer,i,borderBitmap,portraits,countFont,roundFont,
                     {e.type+CREATURE_PORTRAIT_FIRST_FRAME,e.count,e.round,e.hp,e.maxHp,team,e.current,
                      language::Tr("combat.queue.round"),e.stack?e.stack->GetName():nullptr});
+                if(i==hoverSlot && e.stack) layer.cardHover(i,hoverColor);
                 layer.copyTo(screen,layer.geometry.card(i));
                 continue;
             }
@@ -521,6 +547,8 @@ public:
             Text(countFont,number,amountBox,screen,font::WHITE);
             if (!extended && e.current && cardSkin->GetNumFrames()<=button::eButtonHighlighted)
                 screen->FrameRect(card.x,card.y,card.width,card.height,gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
+            if(i==hoverSlot && card.width>2 && card.height>2)
+                screen->FrameRect(card.x+1,card.y+1,card.width-2,card.height-2,hoverColor);
         }
         if(hd) layer.remember(screen,widgetRect(*this));
     }
@@ -671,6 +699,13 @@ void TCombatControlSubWindow::PageQueue(i32 delta)
         m_queueDirty=true;
         RefreshQueue(true,m_logVisible,true);
     }
+}
+
+bool TCombatControlSubWindow::SetQueueCardHover(i32 x,i32 y,bool enabled)
+{
+    const bool changed=m_queueWidget->SetHover(x,y,enabled && m_queueVisible);
+    m_queueDirty |= changed;
+    return changed;
 }
 
 const army* TCombatControlSubWindow::QueueArmyAt(i32 x,i32 y) const

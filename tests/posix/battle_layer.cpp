@@ -39,6 +39,24 @@ int main() {
         }
         check(g.card(g.capacity()).x+72>g.queueBox().x+g.queueBox().width,"capacity is maximal");
         l.queue(g.capacity());l.logTrim();
+        // Assert exact changed pixels: only the hovered card's two inner
+        // frame rings, never adjacent cards or the content box.
+        const auto baseline=l.paint;
+        const auto c=g.card(1);
+        l.cardHover(1,0x27fa);
+        int changed=0;
+        for(int y=0;y<H;++y)for(int x=0;x<l.rasterWidth();++x) {
+            const int dx=x-c.x,dy=y-c.y;
+            const bool inside=dx>=2&&dy>=2&&dx<c.width-2&&dy<c.height-2;
+            const bool content=dx>=4&&dy>=4&&dx<c.width-4&&dy<c.height-4;
+            if(inside&&!content) {
+                check(pixel(x,y)==argb(0x27fa),"inner hover ring exact color");
+                ++changed;
+            } else check(pixel(x,y)==baseline[y*l.rasterWidth()+x],"all other pixels unchanged");
+        }
+        check(changed==640,"exact two-ring footprint");
+        l.queue(g.capacity());
+        check(l.paint==baseline,"clear restores original card frame");
         auto* src=s.GetMap(g.origin,field);
         check(l.compose(src,width)&&!l.compose(src,width),"cache stable");
         check(!l.output[0]&&!l.output[l.rasterWidth()-1],"no outer perimeter");
