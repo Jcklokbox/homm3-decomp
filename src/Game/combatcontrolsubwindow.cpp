@@ -1,12 +1,14 @@
 #include "text.h"
 #include <cstdio>
 #include <utility>
+#include <type_traits>
 
 #include "combatcontrolsubwindow.h"
 
 #include "border.h"
 #include "battlequeue.h"
 #include "queuecard.h"
+#include "combatstyle.h"
 #include "nativebitmap.h"
 #include "language.h"
 #include "bitmap16.h"
@@ -32,6 +34,71 @@
 
 namespace {
 
+// Adapter for the common battle skin. The stock selection palette entry
+// is gold; the older recruit palette entries 31/36 are red, not gold.
+combatstyle::Theme combatTheme()
+{
+    return combatstyle::fromSelection(gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
+}
+void battleFrame(Bitmap16Bit* screen,uilayout::Rect box,bool selected=false,i32 depth=1)
+{
+    if (box.width<2 || box.height<2) return;
+    const auto theme=combatTheme();
+    if (depth>1) {
+        screen->FrameRect(box.x,box.y,box.width,box.height,theme.outline);
+        box=uilayout::inset(box,{1,1,1,1});
+    }
+    if (box.width<2 || box.height<2) return;
+    screen->FrameRect(box.x,box.y,box.width,box.height,selected?theme.selected:theme.gold);
+    if (depth>2 && box.width>=4 && box.height>=4)
+        screen->FrameRect(box.x+1,box.y+1,box.width-2,box.height-2,theme.shadow);
+}
+uilayout::Rect widgetRect(const widget& item)
+{
+    return {item.parentWindow->x+item.x,item.parentWindow->y+item.y,item.width,item.height};
+}
+
+// Behavior and all native sprite states are inherited intact. Only the
+// outer trim is drawn afterwards, including on a disabled sprite.
+class TCombatSkinButton : public button {
+public:
+    using button::button;
+    void Draw() const override {
+        button::Draw();
+        if (status&WIDGET_DRAWN)
+            battleFrame(gpWindowManager->screenBitmap,widgetRect(*this));
+    }
+};
+class TCombatSkinLog : public bitmapBackedTextWidget {
+public:
+    using bitmapBackedTextWidget::bitmapBackedTextWidget;
+    void Draw() const override {
+        if (!(status&WIDGET_DRAWN)) return;
+        bitmapBackedTextWidget::Draw();
+        battleFrame(gpWindowManager->screenBitmap,widgetRect(*this));
+    }
+};
+
+// Apply the actual native card material, not a synthetic noise bitmap, to
+// the full count field. The meter uses the same gold trim. One spare
+// pixel of internal portrait padding and one count-edge pixel are used
+// for gold, leaving both original green rows and the count text intact.
+void paintCount(Bitmap16Bit* screen,uilayout::Rect box,u16 team,i32 hp,i32 maxHp)
+{
+    for(i32 y=box.y;y<box.y+box.height;++y)
+        for(i32 x=box.x;x<box.x+box.width;++x) {
+            u16* pixel=screen->GetMap(x,y);
+            *pixel=combatstyle::playerLeather(*pixel,team);
+        }
+    const auto theme=combatTheme();
+    const uilayout::Rect meter{box.x,box.y-3,box.width,4};
+    const auto inside=uilayout::inset(meter,{1,1,1,1});
+    screen->FillRect(inside.x,inside.y,inside.width,inside.height,theme.depleted);
+    const auto filled=combatstyle::healthWidth(hp,maxHp,inside.width);
+    if (filled) screen->FillRect(inside.x,inside.y,filled,inside.height,theme.health);
+    battleFrame(screen,meter);
+}
+
 // The tall combat bar uses the native leather material and the original
 // combat bar's outer frame pixels only. The old button sockets and status
 // rectangle are NOT stretched into the new layout.
@@ -47,12 +114,15 @@ public:
         Bitmap16Bit* screen=gpWindowManager->screenBitmap;
         const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
         drawFittedNativeBitmap(leather,screen,dst,0,0);
-        // The stock single-row cbar contains red player details at its bottom
-        // edge. Do not repeat them as trim on this composite. Reuse the game
-        // palette from the native selection and recruit frames instead.
-        screen->FrameRect(dst.x,dst.y,dst.width,dst.height,0);
-        screen->FrameRect(dst.x+1,dst.y+1,dst.width-2,dst.height-2,gGamePalette->Palette[36]);
-        screen->FrameRect(dst.x+2,dst.y+2,dst.width-4,dst.height-4,gGamePalette->Palette[31]);
+        battleFrame(screen,{dst.x,dst.y,dst.width,dst.height},false,3);
+        const auto bar=queuecard::extendedLayout({dst.x,dst.y,dst.width,dst.height});
+        // A continuous outline joins each native 2x2 control group. The
+        // unused upper-left right slot remains an empty part of the panel.
+        const auto group=[&](uilayout::Rect first,uilayout::Rect last) {
+            return uilayout::Rect{first.x,first.y,last.x+last.width-first.x,last.y+last.height-first.y};
+        };
+        battleFrame(screen,group(bar.surrender,bar.autoCombat));
+        battleFrame(screen,group({bar.wait.x,bar.cast.y,bar.wait.width,bar.cast.height},bar.defend));
     }
 };
 
@@ -74,7 +144,9 @@ void placeNativeControl(button* item,queuecard::Rect r)
 button* combatButton(queuecard::Rect r,i32 id,const char* def,bool extended,
                      i32 normal=button::eButtonNormal,i32 pressed=button::eButtonSelected,i32 hotkey=0)
 {
-    auto* item=new button(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey);
+    button* item = extended
+        ? static_cast<button*>(new TCombatSkinButton(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey))
+        : new button(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey);
     if (extended) placeNativeControl(item,r);
     return item;
 }
@@ -347,17 +419,16 @@ public:
         if (!(status&WIDGET_DRAWN)) return;
         Bitmap16Bit* screen=gpWindowManager->screenBitmap;
         drawFittedNativeBitmap(borderBitmap,screen,{parentWindow->x+x,parentWindow->y+y,width,height},3,3);
-        if (!showCards) return;
+        if (!showCards) {
+            if (extended) battleFrame(screen,widgetRect(*this));
+            return;
+        }
         const auto cards=Cards();
         for (i32 i=0;i<cards.count;++i) {
             const Entry& e=entries[cards.start+i];
             const auto card=absolute(cards.card(i));
             DrawCard(card,screen,e.current);
-            if (extended) {
-                screen->FrameRect(card.x,card.y,card.width,card.height,0);
-                screen->FrameRect(card.x+1,card.y+1,card.width-2,card.height-2,
-                    gGamePalette->Palette[e.current?coloredBorderFrame::SELECTION_COLOR:36]);
-            }
+            if (extended) battleFrame(screen,card,e.current,2);
             if (!e.stack) {
                 char number[16]; std::snprintf(number,sizeof(number),"%d",e.round);
                 if (extended) {
@@ -374,7 +445,8 @@ public:
                 continue;
             }
             const i32 frame=e.type+CREATURE_PORTRAIT_FIRST_FRAME;
-            const auto pane=absolute(cards.portrait(i));
+            auto pane=absolute(cards.portrait(i));
+            if (extended) --pane.height; // reserve the upper gold meter edge
             if (frame>=0 && frame<portraits->GetNumFrames()) {
                 DrawIcon(portraits,frame,pane,screen);
                 if (extended && e.current) {
@@ -394,13 +466,10 @@ public:
             if (countFont->LongestLineWidth(number)>amountBox.width && e.count>=1000000)
                 std::snprintf(number,sizeof(number),"%dm",e.count/1000000);
             if (extended) {
+                const auto theme=combatTheme();
                 const u16 team=e.player>=0 && e.player<kNumPlayers
-                    ? gPlayerPalette->Palette[e.player*32+15] : RGBto16(87,85,82);
-                screen->FillRect(amountBox.x,amountBox.y,amountBox.width,amountBox.height,team);
-                const i32 health=e.maxHp>0?static_cast<i32>(std::clamp<i64>(
-                    (static_cast<i64>(e.hp)*amountBox.width+e.maxHp-1)/e.maxHp,0,amountBox.width)):0;
-                screen->FillRect(amountBox.x,amountBox.y-2,amountBox.width,2,RGBto16(51,25,19));
-                if (health) screen->FillRect(amountBox.x,amountBox.y-2,health,2,RGBto16(14,149,38));
+                    ? gPlayerPalette->Palette[e.player*32+15] : theme.neutral;
+                paintCount(screen,amountBox,team,e.hp,e.maxHp);
             }
             if (flag) DrawIcon(flags,e.player,absolute(cards.flagBox(i)),screen);
             Text(countFont,number,amountBox,screen,font::WHITE);
@@ -419,10 +488,15 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
 
     const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     m_extended=bar.extended;
-    m_rolloverWidget = new bitmapBackedTextWidget(bar.log.x,bar.log.y-COMBAT_AREA_HEIGHT,bar.log.width,bar.log.height,"",
-        "smalfont.fnt", "cRollovr.pcx", font::PRIMARY,
-        TCombatWindow::COMBAT_ROLLOVER_ID,
-        font::CENTER_JUSTIFIED | (bar.extended?font::VERT_CENTER_JUSTIFIED:0), widget::TEXT_WIDGET);
+    const auto makeLog=[&](auto* logType) {
+        using Log=std::remove_pointer_t<decltype(logType)>;
+        return new Log(bar.log.x,bar.log.y-COMBAT_AREA_HEIGHT,bar.log.width,bar.log.height,"",
+            "smalfont.fnt","cRollovr.pcx",font::PRIMARY,TCombatWindow::COMBAT_ROLLOVER_ID,
+            font::CENTER_JUSTIFIED | (bar.extended?font::VERT_CENTER_JUSTIFIED:0),widget::TEXT_WIDGET);
+    };
+    m_rolloverWidget=bar.extended
+        ? static_cast<bitmapBackedTextWidget*>(makeLog(static_cast<TCombatSkinLog*>(nullptr)))
+        : makeLog(static_cast<bitmapBackedTextWidget*>(nullptr));
     m_rolloverWidget->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].Rollover,
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].RightClick, true);

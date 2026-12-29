@@ -1,6 +1,7 @@
 // Asset-free parity against the original deterministic NextArmy selector.
 #include "Game/battlequeue.h"
 #include "Game/queuecard.h"
+#include "Game/combatstyle.h"
 
 #include <array>
 #include <cstdio>
@@ -196,7 +197,7 @@ void cardGeometry()
                 if(extended) check(fixedFit.width==32,"extended primary retains full native 32px creature image");
                 check(qc::slotAt(cards,card.x,card.y)==slot &&
                       qc::slotAt(cards,card.x+card.width-1,card.y+card.height-1)==slot &&
-                      qc::slotAt(cards,card.x+card.width,card.y)==-1 &&
+                      qc::slotAt(cards,card.x+card.width,card.y)==(cards.gap()==0 && slot+1<cards.count?slot+1:-1) &&
                       qc::slotAt(cards,card.x,card.y+card.height)==-1,
                       "card hitboxes include whole visual frame, not gap/outer edge");
                 if(slot>0) check(!overlap(cards.card(slot-1),card),"neighbor cards never overlap");
@@ -219,20 +220,21 @@ void composedLayout()
 {
     using namespace uilayout;
     const auto bar=qc::layout(true);
-    check(bar.queue.x==101 && bar.queue.y==559 && bar.queue.width==599 && bar.queue.height==54 &&
-          bar.log.x==101 && bar.log.y==614 && bar.log.width==599 && bar.log.height==23 &&
+    check(bar.queue.x==101 && bar.queue.y==559 && bar.queue.width==598 && bar.queue.height==54 &&
+          bar.log.x==101 && bar.log.y==614 && bar.log.width==598 && bar.log.height==23 &&
           bar.surrender.x==4 && bar.surrender.y==560 && bar.retreat.x==52 &&
+          bar.queue.x-(bar.retreat.x+bar.retreat.width)==1 && bar.wait.x-(bar.queue.x+bar.queue.width)==1 &&
           bar.options.y==598 && bar.cast.x==748 && bar.wait.x==700 &&
           bar.placementNext.x==196 && bar.placementEnd.x==406,
-          "V13 approved positions preserved at actual 800x640 logical resolution");
+          "V13 button geometry preserved; symmetric 1px gaps around center");
     for(int width:{800,960,1060}) for(int height:{640,664}) {
         const auto resized=qc::layout(true,width,height);
         const int capacity=qc::maxSlots(true,resized.queue);
         const auto full=qc::cards(true,resized.queue,capacity+3,0);
         const auto sparse=qc::cards(true,resized.queue,3,0);
         const auto first=full.card(0),again=sparse.card(0);
-        check(capacity==uilayout::capacity(resized.queue.width,39,1) &&
-              capacity==(width==800?15:width==960?19:21),"forecast capacity follows arranged width");
+        check(capacity==uilayout::capacity(resized.queue.width,39,0) &&
+              capacity==(width==800?15:width==960?19:22),"forecast capacity follows arranged width");
         check(first.x==again.x && first.y==again.y && first.width==again.width &&
               first.height==again.height,"14-to-3 or arbitrary population changes no slot geometry");
         const std::array regions{resized.surrender,resized.retreat,resized.options,resized.autoCombat,
@@ -246,7 +248,7 @@ void composedLayout()
             const auto r=full.card(i);
             check(inside(r,resized.queue) && qc::slotAt(full,r.x,r.y)==i &&
                   qc::slotAt(full,r.x+r.width-1,r.y+r.height-1)==i &&
-                  qc::slotAt(full,r.x+r.width,r.y)==-1,"paint/hit use the same arranged card");
+                  qc::slotAt(full,r.x+r.width,r.y)==(i+1<full.count?i+1:-1),"paint/hit use the same arranged card");
         }
     }
     // An added component needs no screen-coordinate arithmetic: the same
@@ -262,7 +264,39 @@ void composedLayout()
     const auto tiny=component({10,20,21,30});
     check(tiny[0].width<=13 && tiny[1].width==0 && tiny[2].width==0,
           "overflow clips at content bounds without overlap");
-    std::puts("Composed layout: V13 geometry unchanged; 800/960/1060 widths, 640/664 heights, reuse, clipping and hit parity passed");
+    std::puts("Composed layout: equal 1px group gaps, fixed card and button sizes; 800/960/1060 widths, 640/664 heights, reuse, clipping and hit parity passed");
+}
+void nativeBattleStyle()
+{
+    using namespace combatstyle;
+    // Synthetic representative palette values, not copied commercial art.
+    constexpr auto selected=rgb(242,220,144);
+    constexpr auto theme=fromSelection(selected);
+    check(theme.selected==selected && theme.gold!=theme.selected &&
+          light(theme.shadow)<light(theme.gold) && light(theme.gold)<light(selected) &&
+          red(theme.gold)>green(theme.gold) && green(theme.gold)>blue(theme.gold),
+          "normal gold derives from native selection and preserves hue");
+    const auto darkLeather=rgb(43,26,11),lightLeather=rgb(111,82,54);
+    for(auto color:{rgb(166,25,22),rgb(20,85,171),rgb(24,130,55),theme.neutral}) {
+        const auto dark=playerLeather(darkLeather,color),bright=playerLeather(lightLeather,color);
+        check(dark!=bright && light(dark)<light(bright),"native leather luminance survives palette tint");
+        if(red(color)>green(color)+30) check(red(dark)>green(dark),"red owner retained");
+        if(blue(color)>red(color)+30) check(blue(dark)>red(dark),"blue owner retained");
+        if(green(color)>red(color)+30) check(green(dark)>red(dark),"green owner retained");
+    }
+    check(healthWidth(0,10,33)==0 && healthWidth(5,10,33)==17 &&
+          healthWidth(10,10,33)==33 && healthWidth(15,10,33)==33,
+          "meter fills only its framed inner width");
+    const auto cards=qc::cards(true,15,0);
+    for(int i=0;i<cards.count;++i) {
+        auto portrait=cards.portrait(i); --portrait.height;
+        const auto count=cards.countBox(i);
+        const qc::Rect meter{count.x,count.y-3,count.width,4};
+        check(inside(meter,cards.card(i)) && !overlap(portrait,meter) &&
+              meter.y+meter.height==count.y+1,"gold meter edge reserves native picture padding and count edge");
+        check(qc::slotAt(cards,meter.x,meter.y)==i,"style never changes the hit box");
+    }
+    std::puts("Native battle style: gold tokens, leather texture/color preservation, outlined HP geometry passed");
 }
 void streamingHorizon()
 {
@@ -318,5 +352,5 @@ void nextRoundProjection()
 
 int main()
 {
-    priorityParity(); queues(); cardGeometry(); composedLayout(); nextRoundProjection(); streamingHorizon();
+    priorityParity(); queues(); cardGeometry(); composedLayout(); nativeBattleStyle(); nextRoundProjection(); streamingHorizon();
 }

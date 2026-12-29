@@ -27,7 +27,7 @@ constexpr BarLayout extendedLayout(Rect bar)
     constexpr i32 controlWidth=48,controlHeight=36;
     const Rect content=inset(bar,{4,3,4,3});
     const auto columns=arrange(content,Axis::Row,
-        std::array{fixed(2*controlWidth+1),fill(),fixed(2*controlWidth)});
+        std::array{fixed(2*controlWidth),fill(),fixed(2*controlWidth)},1);
     const auto timeline=arrange(columns[1],Axis::Column,
         std::array{fixed(54),fill()},1);
     const auto controls=[&](Rect group) constexpr {
@@ -56,7 +56,9 @@ constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
 }
 
 constexpr i32 cardWidth(bool extended) { return extended?39:65; }
-constexpr i32 cardGap(bool extended) { return extended?1:2; }
+// The extended cards have their own dark outer pixel and gold inner trim,
+// so no additional blank pixel is needed between adjacent rectangular cards.
+constexpr i32 cardGap(bool extended) { return extended?0:2; }
 constexpr i32 maxSlots(bool extended,Rect region) {
     return uilayout::capacity(region.width,cardWidth(extended),cardGap(extended));
 }
