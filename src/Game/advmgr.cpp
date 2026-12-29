@@ -4979,49 +4979,6 @@ NewmapCell* advManager::GetCell(type_point point)
 //     d d e f
 //     g g h i
 //     g g h i
-// The marker's frames show the columns of the original's view, 19 of the
-// map. A wider one is put together from the left half, a piece of the middle
-// and the right half:
-//
-//     +- - - -        - - - - -        - - - -+
-//     |                                       |
-//     +- - - -        - - - - -        - - - -+
-//      9 columns       8 columns       10 columns
-static void drawWideMarker(const CSprite* icons, i32 frame, float scale, i32 x, i32 y,
-                           i32 sourceY, i32 height, i32 clipLeft, i32 clipRight,
-                           i32 columns, i32 wideColumns)
-{
-    const i32 half = static_cast<i32>(columns / 2 * scale);
-    const i32 added = static_cast<i32>((wideColumns - columns) * scale);
-    const i32 first = static_cast<i32>(scale) + 1;
-    // The side between the corners is as long as the picture has it.
-    const i32 side = max(1, half - first);
-    const i32 pieces = (added + side - 1) / side;
-    for (i32 i = 0; i < pieces + 2; ++i) {
-        i32 from = 0;
-        i32 to = x;
-        i32 width = half;
-        if (i > pieces) {
-            from = half;
-            to += half + added;
-            width = icons->GetWidth() - half;
-        } else if (i > 0) {
-            from = first;
-            to += half + (i - 1) * side;
-            width = min(side, added - (i - 1) * side);
-        }
-        if (to < clipLeft) {
-            from += clipLeft - to;
-            width -= clipLeft - to;
-            to = clipLeft;
-        }
-        width = min(width, clipRight - to);
-        if (width > 0 && height > 0)
-            icons->DrawInterface(frame, from, sourceY, width, height,
-                                 gpWindowManager->screenBitmap, to, y, false);
-    }
-}
-
 i32 advManager::RadarLeft() const
 {
     return advWindow->RadarWidget->x;
@@ -5404,59 +5361,37 @@ void advManager::UpdateRadar(type_point origin, bool updateFlag,
         }
     }
 
-    // Clip the view marker when the origin is outside the map.
-    i32 spr_x = origin.x < 0 ? origin.x * (-fMultiplier) : 0;
-    i32 spr_y = origin.y < 0 ? origin.y * (-fMultiplier) : 0;
-
-    i32 spr_w = radarIcons->GetWidth() - spr_x;
-    i32 spr_h = radarIcons->GetHeight() - spr_y;
-
-    i32 scr_x = origin.x < 0 ? radar_x : origin.x * fMultiplier + radar_x;
-    i32 scr_y = origin.y < 0 ? radar_y : origin.y * fMultiplier + radar_y;
-
-    if (scr_x + radarIcons->GetWidth() > radar_x + radar_w)
-        spr_w -= scr_x + radarIcons->GetWidth() - (radar_x + radar_w);
-    if (scr_y + radarIcons->GetHeight() > radar_y + radar_h)
-        spr_h -= scr_y + radarIcons->GetHeight() - (radar_y + radar_h);
-    if (spr_w < 0)
-        spr_w = 0;
-    if (spr_h < 0)
-        spr_h = 0;
-
-    if (!gbInViewWorld && mapZoomPercent != 100 && !bSkipMarkerDraw) {
-        const RECT marker = zoomRadarRect(mapZoomPercent, origin.x, origin.y, scrollX, scrollY, radar_w, radar_h);
-        // The radar.def frame is the original map-size-specific dashed
-        // marker, including native color, transparency and corner pixels.
-        // Unlike the sprite's common maximum size, its cropped rectangle
-        // describes this particular frame's actual outline.
-        const CSpriteFrame* sprite = radarIcons->GetFrame(0, frame);
-        radarmarker::Rect source{sprite->GetCroppedX(), sprite->GetCroppedY(),
-            sprite->GetCroppedWidth(), sprite->GetCroppedHeight()};
-        if (sprite->GetEncodingMethod() == eEncodeGeneralRLE)
-            source = radarmarker::trimTransparent(source, [&](i32 x, i32 y) {
-                // The normal DrawInterface path skips the reserved RLE
-                // codes; only literal palette colors are visible.
-                return sprite->GetPixel(x, y) >= GENERAL_RLE_FIRST_COLOR;
-            });
-        const radarmarker::Rect target{radar_x + marker.left, radar_y + marker.top,
-            marker.right - marker.left, marker.bottom - marker.top};
-        radarmarker::forEachPiece(source, target, {radar_x,radar_y,radar_w,radar_h},
-            static_cast<i32>(fMultiplier) + 1,
-            [&](radarmarker::Rect src, radarmarker::Rect dst) {
-                radarIcons->DrawInterface(frame, src.x, src.y, src.width, src.height,
-                    gpWindowManager->screenBitmap, dst.x, dst.y, false);
-            });
-    } else if (!bSkipMarkerDraw) {
-        if (!screenMargin())
-            radarIcons->DrawInterface(frame, spr_x, spr_y, spr_w, spr_h,
-                                      gpWindowManager->screenBitmap, scr_x, scr_y,
-                                      false);
-        else
-            drawWideMarker(radarIcons, frame, fMultiplier,
-                           radar_x + static_cast<i32>(origin.x * fMultiplier), scr_y,
-                           spr_y, spr_h, radar_x, radar_x + radar_w,
-                           gbInViewWorld ? viewWorldColumns(false) : +ADV_TILE_COLUMNS,
-                           gbInViewWorld ? viewWorldColumns(true) : +mapViewColumns());
+    if (!bSkipMarkerDraw) {
+        // All layouts use the one native sprite-piece renderer. The stock
+        // layout retains its historical placement at 100% / View World;
+        // other zooms fit the very same frame to their true viewport.
+        const radarmarker::Rect radar{radar_x,radar_y,radar_w,radar_h};
+        auto drawMarker = [&](radarmarker::Rect src, radarmarker::Rect dst) {
+            radarIcons->DrawInterface(frame, src.x, src.y, src.width, src.height,
+                gpWindowManager->screenBitmap, dst.x, dst.y, false);
+        };
+        if (!gbInViewWorld && mapZoomPercent != 100) {
+            const RECT marker = zoomRadarRect(mapZoomPercent, origin.x, origin.y, scrollX, scrollY, radar_w, radar_h);
+            // The frame crop describes this map-size-specific native marker,
+            // not the sprite's common maximum full dimensions.
+            const CSpriteFrame* sprite = radarIcons->GetFrame(0, frame);
+            radarmarker::Rect source{sprite->GetCroppedX(), sprite->GetCroppedY(),
+                sprite->GetCroppedWidth(), sprite->GetCroppedHeight()};
+            if (sprite->GetEncodingMethod() == eEncodeGeneralRLE)
+                source = radarmarker::trimTransparent(source, [&](i32 x, i32 y) {
+                    return sprite->GetPixel(x, y) >= GENERAL_RLE_FIRST_COLOR;
+                });
+            const radarmarker::Rect target{radar_x + marker.left, radar_y + marker.top,
+                marker.right - marker.left, marker.bottom - marker.top};
+            radarmarker::forEachPiece(source, target, radar,
+                static_cast<i32>(fMultiplier) + 1, drawMarker);
+        } else {
+            radarmarker::forEachLegacyPiece(origin.x, origin.y, fMultiplier,
+                radarIcons->GetWidth(), radarIcons->GetHeight(), radar,
+                gbInViewWorld ? viewWorldColumns(false) : +ADV_TILE_COLUMNS,
+                gbInViewWorld ? viewWorldColumns(true) : +mapViewColumns(),
+                screenMargin() != 0, drawMarker);
+        }
     }
 
     if (updateFlag)

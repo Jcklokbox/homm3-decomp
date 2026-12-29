@@ -44,6 +44,76 @@ int original(int n,int srcSize,int dstSize,int edge)
     if (n>=dstSize-right) return n+srcSize-dstSize;
     return native+(n-left)%(srcSize-2*native);
 }
+using Call = std::array<int,6>; // source x,y,width,height and destination x,y
+// Frozen reference of pre-refactor UpdateRadar/drawWideMarker (0051a12).
+// Keep original float conversion order, including radar absolute X/Y, and
+// historic clipping; compare all positive-area source/destination calls.
+std::vector<Call> oldCalls(int ox,int oy,float scale,int sw,int sh,Rect radar,
+                           int columns,int wideColumns,bool wide)
+{
+    int sx=ox<0 ? ox*(-scale) : 0;
+    int sy=oy<0 ? oy*(-scale) : 0;
+    int width=sw-sx, height=sh-sy;
+    int x=ox<0 ? radar.x : ox*scale+radar.x;
+    int y=oy<0 ? radar.y : oy*scale+radar.y;
+    if (x+sw>radar.x+radar.width) width-=x+sw-(radar.x+radar.width);
+    if (y+sh>radar.y+radar.height) height-=y+sh-(radar.y+radar.height);
+    width=std::max(width,0); height=std::max(height,0);
+    std::vector<Call> result;
+    if (!wide) {
+        if (width>0 && height>0) result.push_back({sx,sy,width,height,x,y});
+        return result;
+    }
+    x=radar.x+static_cast<int>(ox*scale);
+    const int half=static_cast<int>(columns/2*scale);
+    const int added=static_cast<int>((wideColumns-columns)*scale);
+    const int first=static_cast<int>(scale)+1;
+    const int side=std::max(1,half-first);
+    const int pieces=(added+side-1)/side;
+    for (int i=0;i<pieces+2;++i) {
+        int from=0,to=x,w=half;
+        if (i>pieces) { from=half; to+=half+added; w=sw-half; }
+        else if (i>0) { from=first; to+=half+(i-1)*side; w=std::min(side,added-(i-1)*side); }
+        if (to<radar.x) { from+=radar.x-to; w-=radar.x-to; to=radar.x; }
+        w=std::min(w,radar.x+radar.width-to);
+        if (w>0 && height>0) result.push_back({from,sy,w,height,to,y});
+    }
+    return result;
+}
+
+void legacyParity()
+{
+    unsigned cases=0;
+    constexpr std::array<int,15> origins={-40,-17,-9,-1,0,1,7,18,35,36,70,71,100,143,144};
+    // 19 standard adventure columns, 23/27 wide, and additional sizes
+    // covering the View World columns at its native tile scales.
+    constexpr std::array<std::array<int,3>,10> layouts={{{19,19,0},{19,19,1},
+        {19,23,1},{19,27,1},{25,33,1},{38,48,1},{76,96,1},{36,36,1},
+        {18,26,1},{144,144,1}}};
+    constexpr std::array<std::array<int,2>,3> dimensions={{{76,68},{144,144},{150,149}}};
+    for (float scale:{1.0f,1.33f,2.0f,4.0f}) for (const auto& size:dimensions)
+        for (int radarX:{630,710,760}) for (const auto& layout:layouts)
+            for (int ox:origins) for (int oy:origins) {
+                Rect radar{radarX,26,144,144};
+                const bool wide=layout[2]!=0;
+                const auto expected=oldCalls(ox,oy,scale,size[0],size[1],radar,
+                                              layout[0],layout[1],wide);
+                std::vector<Call> observed;
+                radarmarker::forEachLegacyPiece(ox,oy,scale,size[0],size[1],radar,
+                    layout[0],layout[1],wide,[&](Rect src,Rect dst){
+                        check(src.width==dst.width && src.height==dst.height,
+                              "legacy contract emits no resampling");
+                        check(contains(radar,dst.x,dst.y) &&
+                              contains(radar,dst.x+dst.width-1,dst.y+dst.height-1),
+                              "legacy call within radar clip");
+                        observed.push_back({src.x,src.y,src.width,src.height,dst.x,dst.y});
+                    });
+                check(expected==observed,"old native/wide/View World positive draw calls identical");
+                ++cases;
+            }
+    std::printf("Legacy native/wide/View World draw calls identical: %u geometries\n",cases);
+}
+
 void fixture(Rect target,int edge)
 {
     std::vector<u16> framebuffer(screenW*screenH,sentinel);
@@ -92,6 +162,7 @@ void fixture(Rect target,int edge)
 
 int main()
 {
+    legacyParity();
     for (int edge:{2,3,5}) for (int width:{1,2,5,9,13,17,29,80})
         for (int height:{1,2,4,8,11,19,61})
             for (const auto& pos:std::array<std::array<int,2>,10>{{{24,18},{20,15},{17,20},
