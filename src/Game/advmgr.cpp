@@ -28,6 +28,7 @@
 #include "mapscroll.h"
 #include "mapzoom.h"
 #include "mapmotion.h"
+#include "radarmarker.h"
 #include "bitmap816.h"
 #include "netmsg.h"
 #include "remote.h"
@@ -5032,10 +5033,12 @@ static RECT zoomRadarRect(i32 percent, i32 originX, i32 originY,
     const View zoom = zoomView(percent);
     const i32 x = originX * ADV_TILE_SIZE - offsetX + zoom.left - mapViewOrigin();
     const i32 y = originY * ADV_TILE_SIZE - offsetY + zoom.top - ADVENTURE_VIEW_TOP;
-    return { max(0, floorDiv(x * radarWidth, MAP_WIDTH * ADV_TILE_SIZE)),
-             max(0, floorDiv(y * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE)),
-             min(radarWidth, -floorDiv(-(x + zoom.width) * radarWidth, MAP_WIDTH * ADV_TILE_SIZE)),
-             min(radarHeight, -floorDiv(-(y + zoom.height) * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE)) };
+    // Keep the true marker edges before clipping. The viewport can include
+    // the border beyond the world and the native sprite clips these sides.
+    return { floorDiv(x * radarWidth, MAP_WIDTH * ADV_TILE_SIZE),
+             floorDiv(y * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE),
+             -floorDiv(-(x + zoom.width) * radarWidth, MAP_WIDTH * ADV_TILE_SIZE),
+             -floorDiv(-(y + zoom.height) * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE) };
 }
 
 void advManager::UpdateRadar(type_point origin, bool updateFlag,
@@ -5420,11 +5423,29 @@ void advManager::UpdateRadar(type_point origin, bool updateFlag,
     if (spr_h < 0)
         spr_h = 0;
 
-    if (!gbInViewWorld && mapZoomPercent != 100) {
+    if (!gbInViewWorld && mapZoomPercent != 100 && !bSkipMarkerDraw) {
         const RECT marker = zoomRadarRect(mapZoomPercent, origin.x, origin.y, scrollX, scrollY, radar_w, radar_h);
-        if (marker.left < marker.right && marker.top < marker.bottom)
-            gpWindowManager->screenBitmap->FrameRect(radar_x + marker.left, radar_y + marker.top,
-                                                     marker.right - marker.left, marker.bottom - marker.top, 0xffff);
+        // The radar.def frame is the original map-size-specific dashed
+        // marker, including native color, transparency and corner pixels.
+        // Unlike the sprite's common maximum size, its cropped rectangle
+        // describes this particular frame's actual outline.
+        const CSpriteFrame* sprite = radarIcons->GetFrame(0, frame);
+        radarmarker::Rect source{sprite->GetCroppedX(), sprite->GetCroppedY(),
+            sprite->GetCroppedWidth(), sprite->GetCroppedHeight()};
+        if (sprite->GetEncodingMethod() == eEncodeGeneralRLE)
+            source = radarmarker::trimTransparent(source, [&](i32 x, i32 y) {
+                // The normal DrawInterface path skips the reserved RLE
+                // codes; only literal palette colors are visible.
+                return sprite->GetPixel(x, y) >= GENERAL_RLE_FIRST_COLOR;
+            });
+        const radarmarker::Rect target{radar_x + marker.left, radar_y + marker.top,
+            marker.right - marker.left, marker.bottom - marker.top};
+        radarmarker::forEachPiece(source, target, {radar_x,radar_y,radar_w,radar_h},
+            static_cast<i32>(fMultiplier) + 1,
+            [&](radarmarker::Rect src, radarmarker::Rect dst) {
+                radarIcons->DrawInterface(frame, src.x, src.y, src.width, src.height,
+                    gpWindowManager->screenBitmap, dst.x, dst.y, false);
+            });
     } else if (!bSkipMarkerDraw) {
         if (!screenMargin())
             radarIcons->DrawInterface(frame, spr_x, spr_y, spr_w, spr_h,

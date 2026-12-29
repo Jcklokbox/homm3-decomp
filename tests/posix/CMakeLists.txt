@@ -49,7 +49,15 @@ add_test(NAME map_motion COMMAND homm3_map_motion_tests)
 add_executable(homm3_map_drag_tests map_drag.cpp)
 target_include_directories(homm3_map_drag_tests PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/include/ResourceManager")
 homm3_port_cpp(homm3_map_drag_tests)
+# message.h includes legacy struct.h with an intentionally unused parameter.
+target_compile_options(homm3_map_drag_tests PRIVATE -Wno-unused-parameter)
 add_test(NAME map_drag COMMAND homm3_map_drag_tests)
+
+# Native minimap marker raster and clipping, independent of retail assets.
+add_executable(homm3_radar_marker_tests radar_marker.cpp)
+target_include_directories(homm3_radar_marker_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_radar_marker_tests)
+add_test(NAME radar_marker COMMAND homm3_radar_marker_tests)
 
 # Graphics modal native layout and selection state, no retail assets needed.
 add_executable(homm3_graphics_options_tests graphics_options.cpp)
