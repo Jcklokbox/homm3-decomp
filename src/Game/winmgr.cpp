@@ -1,5 +1,15 @@
 #include "combatwindow.h"
 #include <stdio.h>
+#include <array>
+#include <cstring>
+#include <string>
+#include "cmbtmgr.h"
+#include "hero.h"
+#include "herotraits.h"
+#include "font.h"
+#include "csprite.h"
+#include "textresource.h"
+#include "armygrp.h"
 
 #include "winmgr.h"
 
@@ -798,12 +808,145 @@ void heroWindowManager::DoQuickView(heroWindow* window)
     gpMouseManager->ShowPointer(false);
 }
 
+
+namespace {
+// The original 78x202 CHrPop skin is the same native panel used by
+// right-clicking a hero. Keep it at native scale, in the leather margin,
+// not on top of the battlefield or its hit-test space.
+constexpr i32 heroPanelW = 78, heroPanelH = 202, heroPanelGap = 4;
+struct BattleHeroPanel {
+    using Pixels = std::array<u16, heroPanelW * heroPanelH>;
+    Pixels pixels{};
+    std::array<i32, 10> values{};
+    std::string labels;
+    bool valid = false;
+
+    bool Prepare(const hero& h, const hero* opponent, bool cursed)
+    {
+        std::array<i32, 10> next{h.portrait, h.playerOwner,
+            h.GetPrimarySkill(ePriSkillAttack), h.GetPrimarySkill(ePriSkillDefense),
+            h.GetPrimarySkill(ePriSkillPower), h.GetPrimarySkill(ePriSkillKnowledge),
+            h.GetMorale(opponent, cursed, true), h.GetLuck(opponent, cursed, true),
+            h.mana, h.GetMaxMana()};
+        const i32 ids[] = {GENERAL_TEXT_ATTACK_ABBREVIATION, GENERAL_TEXT_DEFENSE_ABBREVIATION,
+            GENERAL_TEXT_POWER_ABBREVIATION, GENERAL_TEXT_KNOWLEDGE_ABBREVIATION,
+            GENERAL_TEXT_MORALE, GENERAL_TEXT_LUCK, GENERAL_TEXT_SPELL_POINTS_LABEL};
+        std::string nextLabels;
+        for (const auto id : ids) { nextLabels += (*GameText)[id]; nextLabels += '\n'; }
+        if (valid && values == next && labels == nextLabels)
+            return true;
+        valid = false;
+        if (h.portrait >= kNumHeroPortraits)
+            return false;
+        auto* bg = ResourceManager::GetBitmap816("CHrPop.pcx");
+        auto* portrait = ResourceManager::GetBitmap816(akHeroTraits[h.portrait].m_large_portrait_name);
+        auto* face = ResourceManager::GetFont("tiny.fnt");
+        auto* morale = ResourceManager::GetSprite("imrls.def");
+        auto* luck = ResourceManager::GetSprite("ilcks.def");
+        if (bg && portrait && face && morale && luck &&
+            bg->GetWidth() >= heroPanelW && bg->GetHeight() >= heroPanelH) {
+            Bitmap16Bit canvas(0,0);
+            canvas.reference(heroPanelW, heroPanelH, heroPanelW*2, pixels.data());
+            // Do not leave the shared resource tinted: the native R-click
+            // popup and other players can use it in the same frame.
+            const TPalette16 original = bg->GetPalette();
+            if (h.playerOwner >= 0 && h.playerOwner < kNumPlayers)
+                SetPlayerPaletteColors(bg->GetPalette().Palette, h.playerOwner);
+            bg->Draw(0,0,heroPanelW,heroPanelH,&canvas,0,0,false);
+            bg->SetPalette(original.Palette);
+            portrait->Draw(0,0,std::min(58,portrait->GetWidth()),std::min(64,portrait->GetHeight()),
+                           &canvas,10,6,false);
+            auto text = [&](const char* str,i32 x,i32 y,i32 w,i32 hh,font::TColor color,u32 align) {
+                face->DrawBoundedString(str,&canvas,x,y,w,hh,color,align);
+            };
+            char number[64];
+            for (i32 i=0; i<4; ++i) {
+                const std::string label=std::string((*GameText)[ids[i]]) + ":";
+                text(label.c_str(),9,75+i*12,60,12,font::WHITE,font::LEFT_JUSTIFIED);
+                std::snprintf(number,sizeof(number),"%d",next[i+2]);
+                text(number,9,75+i*12,60,12,font::WHITE,font::RIGHT_JUSTIFIED);
+            }
+            CSprite* icons[] = {morale,luck};
+            for (i32 i=0; i<2; ++i) {
+                const std::string label=std::string((*GameText)[ids[i+4]]) + ":";
+                text(label.c_str(),9,131+i*12,60,12,font::PRIMARY,font::LEFT_JUSTIFIED);
+                const i32 frame=next[6+i]+MORALE_LUCK_NEUTRAL_FRAME;
+                auto* icon=icons[i];
+                if (frame>=0 && frame<icon->GetNumFrames())
+                    icon->DrawInterface(frame,0,0,std::min(22,icon->GetWidth()),
+                        std::min(12,icon->GetHeight()),&canvas,47,131+i*12,false);
+            }
+            std::snprintf(number,sizeof(number),"%s\n%d/%d",(*GameText)[ids[6]],next[8],next[9]);
+            text(number,7,165,64,30,font::WHITE,font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
+            values = next; labels = nextLabels; valid = true;
+        }
+        if (bg) ResourceManager::Dispose(bg);
+        if (portrait) ResourceManager::Dispose(portrait);
+        if (face) ResourceManager::Dispose(face);
+        if (morale) ResourceManager::Dispose(morale);
+        if (luck) ResourceManager::Dispose(luck);
+        return valid;
+    }
+
+    bool Paint(Bitmap16Bit& canvas, i32 x, i32 y) const
+    {
+        bool changed = false;
+        for (i32 row=0; row<heroPanelH; ++row) {
+            auto* dst=canvas.GetMap(x,y+row);
+            const auto* src=pixels.data()+row*heroPanelW;
+            if (std::memcmp(dst,src,heroPanelW*sizeof(u16))) {
+                std::memcpy(dst,src,heroPanelW*sizeof(u16));
+                changed=true;
+            }
+        }
+        return changed;
+    }
+};
+} // namespace
+
 void heroWindowManager::UpdateScreen(i32 x, i32 y, i32 width, i32 height)
 {
     if (isWaitingForFadeIn)
         return;
     gpMouseManager->Disable();
     PollSound();
+    // A static native status panel can change independently of the central
+    // scene (e.g. after casting). Paint the real backbuffer margins and
+    // widen only the dirty update when any panel pixel changed.
+    if (screenMargin() >= heroPanelW + heroPanelGap &&
+        canvasHeight() >= heroPanelH + heroPanelGap &&
+        gpCombatManager && gpCombatManager->mainWindow &&
+        IsTopWindow(gpCombatManager->mainWindow) &&
+        gpCombatManager->bCombatShowIt && !gpCombatManager->bBattleOver &&
+        screenBitmap->GetWidth()==SCREEN_WIDTH &&
+        screenBitmap->GetPitch()>=canvasWidth()*2) {
+        static BattleHeroPanel panels[2];
+        static u32 shownMask=0;
+        u32 newMask=0;
+        for (i32 side=0; side<2; ++side) {
+            auto* h=gpCombatManager->Heroes[side];
+            if (h && panels[side].Prepare(*h,gpCombatManager->Heroes[1-side],
+                gpCombatManager->m_magicTerrain==MAGIC_TERRAIN_CURSED_GROUND))
+                newMask |= 1u<<side;
+        }
+        // Removing a hero restores the original leather, never the
+        // previous hero's cached portrait. The other side is repainted.
+        bool changed=(shownMask & ~newMask)!=0;
+        if (changed) FrameMargins();
+        shownMask=newMask;
+        Bitmap16Bit full(0,0);
+        referenceCanvas(full,*screenBitmap);
+        for (i32 side=0; side<2; ++side) {
+            if (!(newMask & (1u<<side))) continue;
+            const i32 px=side==COMBAT_ATTACKER
+                ? screenMargin()-heroPanelGap-heroPanelW : screenMargin()+SCREEN_WIDTH+heroPanelGap;
+            changed |= panels[side].Paint(full,px,heroPanelGap);
+        }
+        if (changed) {
+            const i32 bottom=std::max(y+height,heroPanelGap+heroPanelH);
+            x=-screenMargin(); width=canvasWidth(); y=std::min(y,heroPanelGap); height=bottom-y;
+        }
+    }
     // An update as wide as the game's screen shows the margins too.
     if (x <= 0 && x + width >= SCREEN_WIDTH) {
         x = -screenMargin();

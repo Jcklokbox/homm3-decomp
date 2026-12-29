@@ -328,6 +328,7 @@ bool g_controlDown = false;
 bool g_altDown = false;
 // Where the game counts, like the events and the replays.
 ScreenPoint g_pointer = { kGameWidth / 2, kHeight / 2 };
+bool g_pointerOverWindow = true;
 
 struct Replay {
     std::vector<ReplayAction> actions;
@@ -802,6 +803,10 @@ void hostEvents()
             g_dirty = true;
             g_exposed = true;
             hostInput(hostAction(ReplayAction::Kind::Restore));
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_ENTER:
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            g_pointerOverWindow = event.type == SDL_EVENT_WINDOW_MOUSE_ENTER;
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
         case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -1836,6 +1841,11 @@ bool platform::isModifierDown(Modifier modifier)
 platform::ScreenPoint platform::pointerPosition()
 {
     return window::g_pointer;
+}
+
+bool platform::pointerOverWindow()
+{
+    return window::g_pointerOverWindow || window::g_replay || focusLeads;
 }
 
 

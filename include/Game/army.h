@@ -428,6 +428,7 @@ public:
     enum { PLAY_TO_END = -1 };
     void PlayAnimation(i32 sequence, i32 nframes, i32 start_frame);
     void IncludeExtent();
+    u16 OutlineColor() const;
     void DescribePicture(i32* state, i32 size) const;
     void SetupAnimation();
     u32 Strength();

@@ -152,6 +152,8 @@ struct ScreenPoint {
 
 // The pointer's place on the game's screen.
 ScreenPoint PLATFORM_CALL pointerPosition();
+// False when the real desktop pointer has left the window.
+bool PLATFORM_CALL pointerOverWindow();
 
 }
 

@@ -487,6 +487,35 @@ void combatManager::SetupGridForArmy(const army* thisArmy)
     }
 }
 
+void combatManager::ClearQueueHover(bool redraw)
+{
+    if (!queueHoverArmy) return;
+    queueHoverArmy = nullptr;
+    // IncludeChangedPictures compares the exact same outline value used by
+    // DrawToBuffer; it invalidates the previous outline as well as the new one.
+    if (redraw && bCombatShowIt && !IsQuickCombat() && !bBattleOver) {
+        ResetLimitCreature();
+        DrawFrame(true, true);
+    }
+}
+
+void combatManager::RefreshQueueHover()
+{
+    const army* next = nullptr;
+    if (!IsQuickCombat() && bCombatShowIt && !bBattleOver && !InPlacementPhase
+        && gbForegroundApp && platform::pointerOverWindow() && !gbInDialog
+        && !NoFocus::any() && !gbProcessingCombatAction && mainWindow
+        && gpWindowManager->IsTopWindow(mainWindow) && !mainWindow->IsAsleep()) {
+        const auto point=platform::pointerPosition();
+        next=mainWindow->QueueArmyAt(point.x,point.y);
+        if(next==m_selectorArmy || IsTurnQueueCurrent(next)) next=nullptr;
+    }
+    if (queueHoverArmy==next) return;
+    queueHoverArmy=next;
+    ResetLimitCreature();
+    DrawFrame(true, true);
+}
+
 void combatManager::ClearHoverMovementRange()
 {
     hoverRangeArmy = nullptr;

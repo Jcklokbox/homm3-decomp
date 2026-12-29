@@ -432,7 +432,21 @@ public:
         if (!showCards || !(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
         const Entry& e=entries[page+slot];
         return e.stack && e.stack->armyType==e.type && e.stack->numTroops>0
-            && !e.stack->Is(creatureDead) ? e.stack : nullptr;
+            && !e.stack->Is(creatureDead) && combatManager::ValidHex(e.stack->gridIndex)
+            ? e.stack : nullptr;
+    }
+    i32 Main(message& msg) override {
+        // The queue is not a left-click widget. Only a real stack under a
+        // right-button press emits the normal native quick-view command.
+        if (msg.id==MESSAGE_RIGHT_BUTTON_DOWN && !is_asleep() && parentWindow
+            && static_cast<TCombatWindow*>(parentWindow)->QueueArmyAt(msg.mouseX,msg.mouseY)) {
+            msg.id=MESSAGE_WIDGET;
+            msg.qualifier=MESSAGE_MODIFIER_RIGHT;
+            msg.codeX=WIDGET_RIGHT_SELECT;
+            msg.codeY=id;
+            return MESSAGE_DISPATCH_FORWARD;
+        }
+        return bitmapBorder::Main(msg);
     }
     void Draw() const override {
         if (!(status&WIDGET_DRAWN)) return;

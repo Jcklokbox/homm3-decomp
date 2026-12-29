@@ -751,6 +751,7 @@ i32 combatManager::Open(i32 newPriority)
 
     memset(iLastDrawGridShade, 0, COMBAT_GRID_CELLS);
     memset(iCurDrawGridShade, 0, COMBAT_GRID_CELLS);
+    queueHoverArmy = nullptr;
     hoverRangeArmy = nullptr;
     hoverRangeShowing = hoverRangeWasShowing = false;
 

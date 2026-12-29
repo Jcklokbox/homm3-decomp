@@ -323,7 +323,10 @@ bool TCombatWindow::WheelAt(i32 px,i32 py,i32 steps) {
         return element && uilayout::Rect{element->x,element->y,element->width,element->height}.contains(px,py);
     };
     if (w->QueueEnabled() && contains(COMBAT_QUEUE_ID)) {
-        if (steps) w->m_controlSubWindow->PageQueue(steps>0?-1:1);
+        if (steps) {
+            w->m_controlSubWindow->PageQueue(steps>0?-1:1);
+            gpCombatManager->RefreshQueueHover();
+        }
         return true;
     }
     if (!contains(COMBAT_ROLLOVER_ID)) return false;
@@ -583,7 +586,7 @@ void TCombatWindow::SetQueueTargeting(bool active)
 const army* TCombatWindow::QueueArmyAt(i32 x,i32 y) const
 {
     if (!m_controlSubWindow || !QueueEnabled() || (m_queueChatActive || (m_chatEdit && m_chatEdit->focus) || m_queueTargeting)
-        || !gpWindowManager->IsTopWindow(this))
+        || IsAsleep() || !gpWindowManager->IsTopWindow(this))
         return nullptr;
     return m_controlSubWindow->QueueArmyAt(x,y);
 }

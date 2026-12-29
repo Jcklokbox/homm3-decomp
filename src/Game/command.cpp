@@ -695,8 +695,10 @@ i32 combatManager::ProcessCombatMsg(message& msg)
     i32 mouseY = msg.mouseY;
     message msgTemp;
 
-    if (msg.id == MESSAGE_NONE || msg.id == MESSAGE_MOUSE_MOVE)
+    if (msg.id == MESSAGE_NONE || msg.id == MESSAGE_MOUSE_MOVE) {
+        RefreshQueueHover();
         RefreshHoverMovementRange();
+    }
     else if (msg.id == MESSAGE_KEY_DOWN || msg.id == MESSAGE_KEY_UP) {
         // Modifier changes do not consume or synthesize any game input.
         if (msg.codeX == platform::keyControl || msg.codeX == KEYCODE_LEFT_SHIFT
@@ -707,12 +709,18 @@ i32 combatManager::ProcessCombatMsg(message& msg)
     } else
         ClearHoverMovementRange();
 
+    if (msg.id != MESSAGE_NONE && msg.id != MESSAGE_MOUSE_MOVE)
+        ClearQueueHover();
+
     switch (msg.id) {
     case MESSAGE_WIDGET:
         if (msg.qualifier & MESSAGE_MODIFIER_RIGHT) {
             if (msg.codeX == widget::WIDGET_SELECT
                     || msg.codeX == widget::WIDGET_RIGHT_SELECT) {
-                if (msg.codeY == TCombatWindow::COMBAT_FIELD_ID
+                if (msg.codeY == TCombatWindow::COMBAT_QUEUE_ID) {
+                    if (const army* stack=mainWindow->QueueArmyAt(msg.mouseX,msg.mouseY))
+                        ViewStackQuick(const_cast<army*>(stack));
+                } else if (msg.codeY == TCombatWindow::COMBAT_FIELD_ID
                         || msg.codeY == TCombatWindow::COMBAT_CHAT_TEXT_ID)
                     RightClick(lastCellIndex);
                 else
@@ -1397,6 +1405,13 @@ i32 combatManager::GetCommand(i32 newIndex)
     return SELECT_NULL;
 }
 
+void combatManager::ViewStackQuick(army* stack)
+{
+    gpMouseManager->SetPointer(CBT_ARROW_POINTER, mouseManager::COMBAT_SET);
+    ViewArmy(stack, 1);
+    ResetMouse();
+}
+
 i32 combatManager::RightClick(i32 newIndex)
 {
     if (newIndex == RIGHT_GENERAL_GRIDINDEX) {
@@ -1432,9 +1447,7 @@ i32 combatManager::RightClick(i32 newIndex)
 
     if (ValidHex(newIndex)
             && cell[newIndex].HasArmy()) {
-        gpMouseManager->SetPointer(CBT_ARROW_POINTER, mouseManager::COMBAT_SET);
-        ViewArmy(cell[newIndex].get_army(), 1);
-        ResetMouse();
+        ViewStackQuick(cell[newIndex].get_army());
         return 0;
     }
     if (fortificationLevel == eFortificationCastle
@@ -2232,6 +2245,7 @@ i32 combatManager::ProcessNextAction(message& msg, bool automaticTurn)
 
     i32 result = 1;
     gbProcessingCombatAction = 1;
+    ClearQueueHover();
     if (!IsQuickCombat()) {
         if (giNextAction)
             gpMouseManager->SetPointer(CBT_ARROW_POINTER, mouseManager::COMBAT_SET);

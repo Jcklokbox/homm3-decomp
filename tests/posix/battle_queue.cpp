@@ -348,4 +348,14 @@ void nextRoundProjection()
 int main()
 {
     priorityParity(); queues(); cardGeometry(); composedLayout(); nativeBattleStyle(); nextRoundProjection(); streamingHorizon();
+    using combatstyle::creatureOutline;
+    constexpr u16 yellow=0xffe0, native=0xf800, clear=0;
+    check(creatureOutline(false,false,false,true,clear,yellow,native)==combatstyle::queueHoverColor,
+          "queue hover uses turquoise outline");
+    check(creatureOutline(false,true,false,true,clear,yellow,native)==yellow,
+          "selected stack always stays yellow during queue hover");
+    check(creatureOutline(true,false,false,false,clear,yellow,native)==native
+          && creatureOutline(false,false,true,true,clear,yellow,native)==native
+          && creatureOutline(false,false,false,false,clear,yellow,native)==clear,
+          "native field/spell highlight and cleared outline unchanged");
 }

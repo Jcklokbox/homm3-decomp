@@ -10,6 +10,15 @@ namespace combatstyle {
 constexpr u16 rgb(i32 r,i32 g,i32 b) {
     return static_cast<u16>(((r>>3)<<11)|((g>>2)<<5)|(b>>3));
 }
+// Queue hover uses the same sprite outline as native selection. Spell-area
+// and normal field highlighting retain their original palette priorities.
+constexpr u16 queueHoverColor=rgb(32,255,219);
+constexpr u16 creatureOutline(bool field,bool selected,bool area,bool queue,u16 none,u16 yellow,u16 nativeHover) {
+    if(area) return nativeHover;
+    if(selected) return yellow;
+    if(queue) return queueHoverColor;
+    return field?nativeHover:none;
+}
 constexpr i32 red(u16 value) { return ((value>>11)&31)*255/31; }
 constexpr i32 green(u16 value) { return ((value>>5)&63)*255/63; }
 constexpr i32 blue(u16 value) { return (value&31)*255/31; }

@@ -460,6 +460,7 @@ public:
     u8 iCurDrawGridShade[COMBAT_GRID_CELLS];
     // A separate display-only range. Never replaces active move/path flags.
     u8 iHoverDrawGridShade[COMBAT_GRID_CELLS]{};
+    const army* queueHoverArmy = nullptr; // identity in the live battle, not a forecast row
     const army* hoverRangeArmy = nullptr;
     bool hoverRangeShowing = false;
     bool hoverRangeWasShowing = false;
@@ -777,6 +778,8 @@ public:
     void LearnSpellFromEagleEye(i32 side);
     void ResetLimitCreature();
     void SetupGridForArmy(const army* thisArmy);
+    void RefreshQueueHover();
+    void ClearQueueHover(bool redraw = true);
     void RefreshHoverMovementRange();
     void ClearHoverMovementRange();
     i32 UpdateGrid(i32 bPostGridIsClean, i32 bSetupGrid);
@@ -997,6 +1000,7 @@ public:
     i32 GetCommand(i32 newIndex);
     void DoCommand(i32 command);
     i32 RightClick(i32 newIndex);
+    void ViewStackQuick(army* stack);
     // The spell book returns eSpellNone on cancellation.
     SpellID ViewSpells() const;
     // Claim a free or expendable slot on one side.

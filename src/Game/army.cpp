@@ -10,6 +10,7 @@
 
 #include "creaturetype.h"
 #include "army.h"
+#include "combatstyle.h"
 #include "battlequeue.h"
 
 #include "armygrp.h"
@@ -523,14 +524,6 @@ void army::DrawToBuffer(i32 x, i32 y, i32 bNumBoxOnly)
     }
 
     if (bNumBoxOnly == 0) {
-        i32 iFrameColor = 0;
-        if (gpCombatManager->highlighterOn != 0
-            && gridIndex == gpCombatManager->highlighterIndex)
-            iFrameColor = 0x70;
-        if (gpCombatManager->m_selectorArmy == this)
-            iFrameColor = 0x60;
-        if (is_area_effect_target)
-            iFrameColor = 0x70;
 
         TPalette16 save_palette;
         bool palette_was_modified = false;
@@ -569,7 +562,7 @@ void army::DrawToBuffer(i32 x, i32 y, i32 bNumBoxOnly)
         i32 drawY = y - OFFSET_Y;
         gpCombatManager->DrawCreature(
             stdIcon, currFrameType, currFrameIndex, ulx, drawY, NULL,
-            gridIndex, facing == FACING_LEFT, gGamePalette->Palette[iFrameColor]);
+            gridIndex, facing == FACING_LEFT, OutlineColor());
 
         if (palette_was_modified)
             memcpy(stdIcon->GetPalette(), save_palette.Palette, sizeof(save_palette.Palette));
@@ -3433,6 +3426,16 @@ void army::IncludeExtent()
     gpCombatManager->SaveBiggestExtent = false;
 }
 
+u16 army::OutlineColor() const
+{
+    return combatstyle::creatureOutline(
+        gpCombatManager->highlighterOn && gridIndex == gpCombatManager->highlighterIndex,
+        gpCombatManager->m_selectorArmy == this, is_area_effect_target,
+        gpCombatManager->queueHoverArmy == this && !Is(creatureDead)
+            && !gpCombatManager->IsTurnQueueCurrent(this),
+        gGamePalette->Palette[0], gGamePalette->Palette[0x60], gGamePalette->Palette[0x70]);
+}
+
 // Everything DrawToBuffer's picture of the stack depends on.
 void army::DescribePicture(i32* state, i32 size) const
 {
@@ -3448,15 +3451,8 @@ void army::DescribePicture(i32* state, i32 size) const
     state[at++] = walkDirection;
     // Its place among the stacks of the same row.
     state[at++] = iDrawPriority;
-    i32 color = 0;
-    if (gpCombatManager->highlighterOn != 0
-        && gridIndex == gpCombatManager->highlighterIndex)
-        color = 0x70;
-    if (gpCombatManager->m_selectorArmy == this)
-        color = 0x60;
-    if (is_area_effect_target)
-        color = 0x70;
-    state[at++] = color ? gGamePalette->Palette[color] | 0x10000 : 0;
+    const u16 color = OutlineColor();
+    state[at++] = color != gGamePalette->Palette[0] ? color | 0x10000 : 0;
     // The palette's change, by cause and strength.
     i32 coloring = 0;
     if (Is(creatureRedColoring))
