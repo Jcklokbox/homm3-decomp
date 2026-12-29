@@ -24,7 +24,9 @@ void snapshot(Bitmap16Bit& sheet,const Bitmap16Bit& bitmap,int x,int y) {
 // Same final production SDL pass, at reference design scale. No map or
 // battle is created. The panel contents are actual native resource frames.
 SDL_Surface* present(Bitmap16Bit& native,bl::Layer& layer) {
-    const int w=layer.rasterWidth(),height=bl::field+bl::nativeH;
+    // Same complete host viewport as the live game. The logical panel
+    // is centered inside the decorative margins, not stretched to them.
+    const int w=bl::designFor(native.GetWidth()),height=bl::field+bl::nativeH;
     const int h=(height*w+native.GetWidth()/2)/native.GetWidth();
     SDL_Surface* canvas=SDL_CreateSurface(w,h,SDL_PIXELFORMAT_ARGB8888);
     if(!canvas)return nullptr;
@@ -72,10 +74,11 @@ int renderBattleUIDiagnostic(const char* output)
     TPalette16* teams=ResourceManager::PointToBitmapResource("Players.pal")?ResourceManager::GetPalette("Players.pal"):nullptr;
     int width=960;
     if(const auto* value=std::getenv("HOMM3_PREVIEW_WIDTH"))width=std::clamp(std::atoi(value),800,1200);
-    const bl::Geometry g{width,0};
-    std::printf("Logical viewport %dx%d; design %dx%d; %d slots; portraits %d frames; %s fonts.\n",width,bl::field+bl::nativeH,g.designWidth(),bl::H,g.capacity(),portraits->GetNumFrames(),count&&round&&caption?"native":"unavailable");
+    const bl::Geometry g{bl::nativeW,(width-bl::nativeW)/2};
+    std::printf("Logical viewport %dx%d; centered battle %d pixels, design %dx%d; %d slots; portraits %d frames; %s fonts.\n",width,bl::field+bl::nativeH,g.width,bl::designFor(width),bl::H,g.capacity(),portraits->GetNumFrames(),count&&round&&caption?"native":"unavailable");
     Bitmap16Bit native(width,bl::field+bl::nativeH);
     native.FillRect(0,0,width,native.GetHeight(),0x2104);
+    drawFittedNativeBitmap(leather,&native,{0,bl::board,width,bl::nativeH+bl::topClear},0,0);
     auto& layer=bl::panel();
     battlepaint::begin(layer,native,leather,g);
     for(int i=0;i<8;++i) {
@@ -104,7 +107,7 @@ int renderBattleUIDiagnostic(const char* output)
     // Actual complete panel above; all 28 full native frames and newly
     // rendered independent buttons below. No image from the reference.
     constexpr int rowH=110,first=194,sheetH=first+4*rowH+12;
-    const int sheetW=g.designWidth();
+    const int sheetW=bl::designFor(width);
     Bitmap16Bit sheet(sheetW,sheetH);
     sheet.FillRect(0,0,sheetW,sheetH,0x2104);
     const auto label=[&](const std::string& text,int x,int y){if(caption)caption->DrawString(text.c_str(),&sheet,x,y,font::WHITE);};

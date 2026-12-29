@@ -2,6 +2,7 @@
 #include "Platform/Window.h"
 #include "Platform/Surface.h"
 #include "Platform/Input.h"
+#include "Platform/BattleLayer.h"
 #include "../../src/Platform/Host.h"
 #include "../../src/Platform/Window.h"
 #include <SDL3/SDL.h>
@@ -115,6 +116,77 @@ void eventAt(SDL_Renderer* renderer,SDL_Window* win,i32 expectedY) {
     }
     check(moved&&down&&up&&wheel,"extended pointer/mouse events reach game");
 }
+// An actual 1920x1200 viewport reproduces the user's screenshot. A
+// legacy 960x600 source becomes 1028x643 in Auto, but the battle's
+// panel and board remain one fixed central 800-wide content rectangle.
+void autoBattle(SDL_Renderer* renderer,SDL_Window* win){
+    check(SDL_SetWindowSize(win,1920,1200),"resize physical viewport to user screenshot");
+    SDL_SyncWindow(win);SDL_PumpEvents();SDL_Delay(15);
+    i32 ow=0,oh=0;
+    check(SDL_GetRenderOutputSize(renderer,&ow,&oh)&&ow==1920&&oh==1200,"actual 1920x1200 output");
+    check(marginForHeight(1920,1200,kHeight)==80&&marginForHeight(1920,1200,kBattleHeight)==114,
+          "exact 960/1028 legacy and battle Auto widths");
+    check(platform::setGraphicsWidthSetting(0),"select Auto");takeMargin();
+    check(width()==960&&height()==kHeight&&margin()==80,"legacy Auto source");
+    const i32 legacy=width(),oldMargin=margin();
+    const auto pattern=[](int x,int y){return static_cast<u16>(0x2104+((x*5+y*11)&0x3fff));};
+    for(int y=0;y<kHeight;++y)for(int x=0;x<legacy;++x)screen()[y*legacy+x]=pattern(x-oldMargin,y);
+    auto back=platform::createSurface(legacy,kHeight);
+    auto old=platform::surfacePixels(back);
+    for(int y=0;y<kHeight;++y)std::copy_n(screen()+y*legacy,legacy,reinterpret_cast<u16*>(old.pixels)+y*old.pitch/2);
+    const int planned=platform::windowWidthForHeight(kBattleHeight);
+    check(planned==1028,"plan battle width before back buffer allocation");
+    auto next=platform::createSurface(planned,kBattleHeight);
+    const int dx=(planned-legacy)/2;
+    RECT sr{0,0,legacy,kHeight},dr{dx,0,dx+legacy,kHeight};
+    platform::blitSurface(next,dr,back,sr);
+    check(platform::setGraphicsFilter(GraphicsFilter::Fsr),"requested FSR Auto");
+    const auto before=lastPresentedPictureTime();
+    check(platform::setWindowHeight(kBattleHeight,planned),"atomic Auto width and height");
+    check(lastPresentedPictureTime()==before,"no incomplete frame presented");
+    check(width()==1028&&height()==643&&margin()==114&&!marginWaits(),"actual Auto combat geometry");
+    for(int y:{0,100,555,599})for(int x:{0,1,400,798,799})
+        check(screen()[y*width()+margin()+x]==pattern(x,y),"centered front rows preserved");
+    auto now=platform::surfacePixels(next);
+    check(now.width==1028&&now.height==643,"planned back buffer matches front");
+    for(int y:{0,100,555,599})for(int x:{0,1,400,798,799})
+        check(reinterpret_cast<u16*>(now.pixels)[y*now.pitch/2+margin()+x]==pattern(x,y),"centered back rows preserved");
+    SDL_FRect viewport{};
+    check(SDL_GetRenderLogicalPresentationRect(renderer,&viewport),"actual Auto combat viewport");
+    check(viewport.x<=1.5f&&viewport.y<=1.5f&&viewport.w>=1917.f&&viewport.h>=1199.f,
+          "no 64px letterbox bars");
+    std::printf("Auto combat: %dx%d source, actual viewport %.2f %.2f %.2f %.2f on 1920x1200\n",width(),height(),viewport.x,viewport.y,viewport.w,viewport.h);
+    // An actual overlay using the production BattlePass: leather remains
+    // outside BOTH the board and panel, never painted as clickable UI.
+    constexpr u16 leather=0x49a4,board=0xf800;
+    std::fill_n(screen(),width()*height(),leather);
+    for(int y=0;y<battlelayer::board;++y)std::fill_n(screen()+y*width()+margin(),800,board);
+    struct CentralScreen {
+        u16* GetMap(int x,int y)const{return screen()+y*width()+margin()+x;}
+    } centered;
+    auto& layer=battlelayer::panel();layer.begin(&centered,battlelayer::Geometry{800,0});
+    layer.fill({0,0,battlelayer::W,battlelayer::H},0xff0000ff);
+    markDirty(width()*height());check(drawForTest(),"actual centered BattlePass presentation");
+    check(matches(read(renderer,false,margin()-8,100),{74,52,33})&&
+          matches(read(renderer,false,margin()-8,600),{74,52,33}),"left decorative margin outside board and panel");
+    check(matches(read(renderer,false,margin()+808,100),{74,52,33})&&
+          matches(read(renderer,false,margin()+808,600),{74,52,33}),"right decorative margin outside board and panel");
+    check(matches(read(renderer,false,margin()+10,100),{255,0,0})&&
+          matches(read(renderer,false,margin()+10,600),{0,0,255}),"same central field and panel left edge");
+    check(matches(read(renderer,false,margin()+790,100),{255,0,0})&&
+          matches(read(renderer,false,margin()+790,600),{0,0,255}),"same central field and panel right edge");
+    eventAt(renderer,win,632);layer.clear();
+    // The map's future width can change while combat owns its stable
+    // dimensions, but the old 960px allocation returns first.
+    check(SDL_SetWindowSize(win,1800,1200),"resize host during combat");SDL_SyncWindow(win);SDL_PumpEvents();SDL_Delay(10);
+    check(platform::setGraphicsWidthSetting(0),"queue new legacy Auto width");
+    check(!marginWaits()&&width()==1028,"no geometry drift during active battle");
+    check(platform::setWindowHeight(kHeight,platform::windowWidthForHeight(kHeight)),"return exact legacy canvas");
+    check(width()==960&&margin()==80&&height()==600&&marginWaits(),"old map width restored, pending resize retained");
+    check(platform::surfacePixels(back).width==960&&platform::surfacePixels(back).height==600,"original map back buffer unchanged");
+    takeMargin();check(width()==900&&height()==600,"deferred new Auto width applies only after battle");
+    platform::releaseSurface(next);platform::releaseSurface(back);
+}
 void bmpHeight(const std::string& path,i32 expected) {
     check(saveScreen(path),"save actual source BMP");
     std::ifstream file(path,std::ios::binary);
@@ -148,6 +220,12 @@ int main(int argc,char** argv) {
     if(!renderer || std::strcmp(SDL_GetRendererName(renderer),driver)!=0) { platform::host::shutdown(); return 77; }
     platform::ColorMasks masks{};
     platform::Surface front=platform::openScreen(&masks);
+    if(argc>2&&std::strcmp(argv[2],"auto")==0) {
+        autoBattle(renderer,win);
+        platform::releaseSurface(front);platform::host::shutdown();
+        std::puts("Auto height-adjusted source, centered panel, preserved legacy buffer and input passed");
+        return 0;
+    }
     if(recorded) {
         check(std::filesystem::exists(tmp.path+"/user/sessions"),"session logging actually enabled");
         check(platform::setGraphicsFilter(GraphicsFilter::Fsr),"recorded FSR filter");

@@ -288,6 +288,10 @@ i32 g_height = kHeight;
 bool g_heightTransition = false;
 // Keep the proven legacy texture available for a no-allocation return.
 SDL_Texture* g_legacyTexture = nullptr;
+i32 g_legacyMargin = 0;
+// Preserve the old-sized front allocation, just like the original back
+// buffer. Returning from a battle requires no new width allocation.
+std::vector<std::uint16_t> g_legacyScreen;
 SDL_MouseButtonFlags g_suppressedMouseButtons = 0;
 i32 g_wantedMargin = 0;
 std::vector<std::uint16_t> g_screen(kGameWidth * kHeight);
@@ -1020,6 +1024,8 @@ void shutdown()
         SDL_DestroyTexture(g_texture);
     if (g_legacyTexture) SDL_DestroyTexture(g_legacyTexture);
     g_legacyTexture = nullptr;
+    if(g_height==kBattleHeight)g_margin=g_legacyMargin;
+    g_legacyMargin=0;g_legacyScreen.clear();
     g_height = kHeight;
     g_screen.resize(static_cast<std::size_t>(width()) * height());
     g_battlePass.close();
@@ -1053,12 +1059,27 @@ i32 marginOfWidth(i32 width)
     return HOMM3_WIDE_SCREEN ? std::clamp((width - kGameWidth) / 4 * 2, 0, kMostMargin) : 0;
 }
 
-i32 marginFor(i32 windowWidth, i32 windowHeight)
+i32 marginForHeight(i32 windowWidth,i32 windowHeight,i32 sourceHeight)
 {
-    if (windowHeight <= 0)
-        return 0;
-    const i32 whole = static_cast<i32>(static_cast<i64>(kHeight) * windowWidth / windowHeight);
-    return marginOfWidth(whole);
+    if(windowWidth<=0||windowHeight<=0||sourceHeight<=0)return 0;
+    const i64 whole=static_cast<i64>(sourceHeight)*windowWidth/windowHeight;
+    return marginOfWidth(static_cast<i32>(std::min<i64>(whole,kGameWidth+2*kMostMargin)));
+}
+i32 marginFor(i32 windowWidth,i32 windowHeight)
+{
+    // Adventure and pending Screen actions always describe the legacy
+    // source height, even if an extended battle is on top of the map.
+    return marginForHeight(windowWidth,windowHeight,kHeight);
+}
+i32 widthForHeight(i32 nextHeight)
+{
+    if(nextHeight==height())return width();
+    if(nextHeight==kHeight&&height()==kBattleHeight)return kGameWidth+2*g_legacyMargin;
+    if(nextHeight!=kBattleHeight||fixedMargin()||!g_renderer)return width();
+    // Auto chooses width for the actual source height, not 600 in a
+    // 643-pixel battle. A manually fixed/replayed width remains fixed.
+    i32 w=0,h=0;if(!SDL_GetRenderOutputSize(g_renderer,&w,&h)||w<=0||h<=0)return width();
+    return kGameWidth+2*marginForHeight(w,h,nextHeight);
 }
 
 bool marginWaits()
@@ -1248,7 +1269,7 @@ bool showWidth()
 
 }
 
-bool setHeight(i32 nextHeight)
+bool setHeight(i32 nextHeight,i32 plannedWidth)
 {
     if (g_heightTransition) return false;
     if (nextHeight == height()) return true;
@@ -1264,25 +1285,42 @@ bool setHeight(i32 nextHeight)
     } transition;
     if (!SDL_FlushRenderer(g_renderer)) return false;
     const bool entering = nextHeight == kBattleHeight;
+    const i32 oldWidth=width(),oldHeight=height(),oldMargin=margin();
+    const i32 nextWidth=plannedWidth?plannedWidth:widthForHeight(nextHeight);
+    if(nextWidth<kGameWidth||nextWidth>kGameWidth+2*kMostMargin||
+       nextWidth!=kGameWidth+2*marginOfWidth(nextWidth))return false;
+    if(!entering&&(nextWidth!=kGameWidth+2*g_legacyMargin||
+       g_legacyScreen.size()!=static_cast<size_t>(nextWidth)*nextHeight))return false;
+    const i32 nextMargin=(nextWidth-kGameWidth)/2;
+    // Rows are copied around their fixed 800-wide centre. Changing pitch
+    // must never treat a linear prefix of the previous image as a new row.
+    const auto centerCopy=[](const std::vector<std::uint16_t>& from,i32 fw,i32 fh,
+                             std::vector<std::uint16_t>& to,i32 tw,i32 th){
+        const i32 count=std::min(fw,tw),rows=std::min(fh,th);
+        const i32 sx=(fw-count)/2,dx=(tw-count)/2;
+        std::fill(to.begin(),to.end(),0);
+        for(i32 y=0;y<rows;++y)
+            std::copy_n(from.data()+static_cast<size_t>(y)*fw+sx,count,
+                        to.data()+static_cast<size_t>(y)*tw+dx);
+    };
     std::vector<std::uint16_t> larger;
     SDL_Texture* nextTexture = g_legacyTexture;
     if (entering) {
         try {
-            larger = g_screen;
-            larger.resize(static_cast<std::size_t>(width()) * nextHeight, 0);
+            larger.resize(static_cast<std::size_t>(nextWidth) * nextHeight);
+            centerCopy(g_screen,oldWidth,oldHeight,larger,nextWidth,nextHeight);
         } catch (...) { return false; }
         nextTexture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB565,
-            SDL_TEXTUREACCESS_STREAMING, width(), nextHeight);
+            SDL_TEXTUREACCESS_STREAMING, nextWidth, nextHeight);
         if (!nextTexture) return false;
     } else if (!nextTexture) {
         return false;
     }
-    const i32 oldHeight = height();
     SDL_Texture* previous = g_texture;
-    if (!SDL_SetRenderLogicalPresentation(g_renderer, width(), nextHeight,
+    if (!SDL_SetRenderLogicalPresentation(g_renderer, nextWidth, nextHeight,
                                            SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
         if (entering) SDL_DestroyTexture(nextTexture);
-        SDL_SetRenderLogicalPresentation(g_renderer,width(),oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        SDL_SetRenderLogicalPresentation(g_renderer,oldWidth,oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
         return false;
     }
 #ifdef HOMM3_PIXEL_ART
@@ -1291,20 +1329,20 @@ bool setHeight(i32 nextHeight)
 #endif
     g_texture = nextTexture;
     g_height = nextHeight;
+    g_margin = nextMargin;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
     if (!applyFilter(g_pictureFilter)) {
-        // The texture returned to was previously usable. A nearest native
-        // sample avoids stranding the game in its extended layout even if
-        // a driver refuses the preferred mode on return.
+        // The previously proven legacy texture permits a no-allocation return.
         if (!entering && SDL_SetTextureScaleMode(g_texture,SDL_SCALEMODE_NEAREST)) {
             g_effectiveFilter = g_fallbackFilter = GraphicsFilter::Nearest;
         } else {
             g_texture = previous;
             g_height = oldHeight;
+            g_margin = oldMargin;
 #ifdef HOMM3_PIXEL_ART
             g_art = previousArt;
 #endif
-            SDL_SetRenderLogicalPresentation(g_renderer,width(),oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+            SDL_SetRenderLogicalPresentation(g_renderer,oldWidth,oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
             if (entering) SDL_DestroyTexture(nextTexture);
             return false;
         }
@@ -1320,11 +1358,17 @@ bool setHeight(i32 nextHeight)
 #endif
     if (entering) {
         g_legacyTexture = previous;
+        g_legacyMargin=oldMargin;
+        g_legacyScreen.swap(g_screen);
         g_screen.swap(larger);
     } else {
+        // Reuse the preserved old allocation; no resize allocation needed.
+        centerCopy(g_screen,oldWidth,oldHeight,g_legacyScreen,nextWidth,nextHeight);
+        g_screen.swap(g_legacyScreen);
+        std::vector<std::uint16_t>().swap(g_legacyScreen);
         g_legacyTexture = nullptr;
+        g_legacyMargin=0;
         SDL_DestroyTexture(previous);
-        g_screen.resize(static_cast<std::size_t>(width()) * height());
     }
     // A tap or wheel queued under the previous geometry must not activate
     // the new menu. Retain close/focus/key events, release any focus-held
@@ -1360,6 +1404,7 @@ bool setHeight(i32 nextHeight)
             g_pointer.y=static_cast<i32>(SDL_floorf(y));
         }
     }
+    g_pointer.x = std::clamp(g_pointer.x,-margin(),kGameWidth+margin()-1);
     g_pointer.y = std::clamp(g_pointer.y,0,height()-1);
     g_dirty = true;
     g_exposed = true;

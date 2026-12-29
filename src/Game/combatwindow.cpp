@@ -144,7 +144,7 @@ public:
 
 TCombatWindow::TCombatWindow(bool do_placement)
     : heroWindow(0, 0, SCREEN_WIDTH, canvasHeight(),
-                 BACKDROP | (canvasHeight()>SCREEN_HEIGHT ? WIDE_COMBAT : NORMAL))
+                 BACKDROP)
 {
     g_combatWindow = this;
     m_chatWidget = NULL;

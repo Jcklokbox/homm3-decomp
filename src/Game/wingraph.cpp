@@ -2,6 +2,7 @@
 
 #include "platform.h"
 #include <string.h>
+#include <algorithm>
 
 #include "wingraph.h"
 
@@ -82,14 +83,19 @@ bool SwitchBattleBackBuffer(bool extended)
     if (canvasHeight() == nextHeight) return true;
     if (!lpBackBuffer) return false;
     platform::Surface next = legacyBackBuffer;
+    const i32 oldWidth=canvasWidth(),nextWidth=platform::windowWidthForHeight(nextHeight);
     if (extended) {
         if (legacyBackBuffer) return false;
-        try { next = platform::createSurface(canvasWidth(), nextHeight); }
+        try { next = platform::createSurface(nextWidth, nextHeight); }
         catch (...) { return false; }
-        RECT picture{0,0,canvasWidth(),SCREEN_HEIGHT};
-        platform::blitSurface(next,picture,lpBackBuffer,picture);
-    } else if (!next) return false;
-    if (!platform::setWindowHeight(nextHeight)) {
+        const i32 count=std::min(oldWidth,nextWidth);
+        RECT from{(oldWidth-count)/2,0,(oldWidth+count)/2,SCREEN_HEIGHT};
+        RECT to{(nextWidth-count)/2,0,(nextWidth+count)/2,SCREEN_HEIGHT};
+        platform::blitSurface(next,to,lpBackBuffer,from);
+    } else if (!next || platform::surfacePixels(next).width!=nextWidth) return false;
+    // Plan the width before allocating the matching back buffer. Pass it
+    // into the same atomic texture/CPU transition, avoiding a resize race.
+    if (!platform::setWindowHeight(nextHeight,nextWidth)) {
         if (extended) platform::releaseSurface(next);
         return false;
     }

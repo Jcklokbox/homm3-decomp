@@ -61,8 +61,9 @@ constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
 }
 
 inline BarLayout screenLayout(bool extended,i32 width=800,i32 height=0) {
-    if(!extended)return layout(false,width,height);
-    return extendedLayout({-screenMargin(),556,width+2*screenMargin(),(height?height:platform::kBattleCanvasHeight)-556});
+    // The control strip is the same content rectangle as the battle
+    // window, not the decorative leather margins of the host canvas.
+    return layout(extended,width,height);
 }
 
 constexpr i32 cardWidth(bool extended) { return extended?logical(72):65; }

@@ -38,7 +38,8 @@ const i32 kGameWidth = 800;
 const i32 kHeight = platform::kLegacyCanvasHeight; // legacy game source, not current framebuffer
 const i32 kBattleHeight = platform::kBattleCanvasHeight;
 i32 height();
-bool setHeight(i32 height);
+i32 widthForHeight(i32 height);
+bool setHeight(i32 height,i32 plannedWidth=0);
 const i32 kMostMargin = 300;
 i32 margin();
 i32 width();
@@ -47,6 +48,7 @@ i32 width();
 i32 marginOfWidth(i32 width);
 // The margin that shows no bars in a window of this size.
 i32 marginFor(i32 windowWidth, i32 windowHeight);
+i32 marginForHeight(i32 windowWidth,i32 windowHeight,i32 sourceHeight);
 // Whether another margin waits. takeMargin makes the screen that wide, black.
 bool marginWaits();
 void takeMargin();

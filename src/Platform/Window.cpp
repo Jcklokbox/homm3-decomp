@@ -69,7 +69,8 @@ void setFullScreen(bool fullScreen)
 }
 
 i32 windowHeight() { return window::height(); }
-bool setWindowHeight(i32 height) { return window::setHeight(height); }
+i32 windowWidthForHeight(i32 height) {return window::widthForHeight(height);}
+bool setWindowHeight(i32 height,i32 plannedWidth) { return window::setHeight(height,plannedWidth); }
 
 i32 windowMargin()
 {

@@ -318,10 +318,13 @@ class TCombatQueueWidget : public bitmapBorder {
     bool showCards=false;
 
     queuecard::Rect Region() const { return {x,y,width,height}; }
-    i32 Capacity() const { return extended?battlelayer::Geometry{canvasWidth(),-screenMargin()}.capacity():queuecard::maxSlots(false,Region()); }
+    battlelayer::Geometry Geometry() const {
+        return {parentWindow?parentWindow->width:SCREEN_WIDTH,0};
+    }
+    i32 Capacity() const { return extended?Geometry().capacity():queuecard::maxSlots(false,Region()); }
     queuecard::Cards Cards() const {
         if(!extended)return queuecard::cards(false,Region(),static_cast<i32>(entries.size()),page);
-        return queuecard::cards(battlelayer::Geometry{canvasWidth(),-screenMargin()},static_cast<i32>(entries.size()),page);
+        return queuecard::cards(Geometry(),static_cast<i32>(entries.size()),page);
     }
     i32 LimitPage(i32 requested) const {return std::clamp(requested,0,std::max(0,static_cast<i32>(entries.size())-Capacity()));}
     queuecard::Rect absolute(queuecard::Rect rect) const {

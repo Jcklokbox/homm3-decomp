@@ -111,7 +111,8 @@ if(HOMM3_PLATFORM STREQUAL "Linux")
   add_test(NAME battle_canvas_gles_native COMMAND homm3_battle_canvas_tests opengles2 native)
   add_test(NAME battle_canvas_software COMMAND homm3_battle_canvas_tests software)
   add_test(NAME battle_canvas_recorded COMMAND homm3_battle_canvas_tests opengles2 recorded)
-  set_tests_properties(battle_canvas_gles battle_canvas_gles_native battle_canvas_software battle_canvas_recorded
+  add_test(NAME battle_canvas_auto COMMAND homm3_battle_canvas_tests software auto)
+  set_tests_properties(battle_canvas_gles battle_canvas_gles_native battle_canvas_software battle_canvas_recorded battle_canvas_auto
     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
     ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
 
