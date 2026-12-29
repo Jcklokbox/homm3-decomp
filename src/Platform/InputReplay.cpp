@@ -190,6 +190,13 @@ bool parseReplay(const std::string& text, std::vector<ReplayAction>& actions,
             action.kind = verb == "drag" ? ReplayAction::Kind::Drag : ReplayAction::Kind::Scroll;
             actions.push_back(action);
             ok = true;
+        } else if (verb == "wheel") {
+            if (parts.size() != 5 || !column(parts[2], action.x, action.fromRight)
+                || !number(parts[3], action.y) || !number(parts[4], action.rows))
+                return fail("wheel takes x, y and steps");
+            action.kind = ReplayAction::Kind::Wheel;
+            actions.push_back(action);
+            ok = true;
         } else if (verb == "zoom") {
             if (parts.size() != 5 || !number(parts[2], action.x) || !number(parts[3], action.y)
                 || !number(parts[4], action.rows))
@@ -291,6 +298,8 @@ std::string formatAction(const ReplayAction& action)
             + std::to_string(action.columns) + ' ' + std::to_string(action.rows);
     case ReplayAction::Kind::ScrollEnd:
         return line + "scroll-end";
+    case ReplayAction::Kind::Wheel:
+        return point("wheel") + ' ' + std::to_string(action.rows);
     case ReplayAction::Kind::Zoom:
         return point("zoom") + ' ' + std::to_string(action.rows);
     case ReplayAction::Kind::MouseAway:

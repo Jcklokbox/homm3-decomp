@@ -33,6 +33,12 @@ target_link_libraries(homm3_platform_tests PRIVATE Platform)
 homm3_port_cpp(homm3_platform_tests)
 add_test(NAME platform COMMAND homm3_platform_tests)
 
+# Adventure-map camera and nearest-neighbor pointer transforms, no game data.
+add_executable(homm3_map_zoom_tests map_zoom.cpp)
+target_include_directories(homm3_map_zoom_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_map_zoom_tests)
+add_test(NAME map_zoom COMMAND homm3_map_zoom_tests)
+
 # The order of names and the absolute form of paths, as in the runtime that
 # the original called.
 add_executable(homm3_names names.cpp)

@@ -170,13 +170,14 @@ void advManager::SummonBoat(TSkillMastery level)
         boat* theBoat = who->find_summonable_boat();
         if (theBoat != NULL) {
             theBoat->restore_cell();
-            // Fade out the old boat only if the player can see the tile.
+            // Fade out the old boat only if its tile is in the displayed view.
             if (theBoat->mapZ == map_origin.z
-                && theBoat->mapX >= map_origin.x
-                && theBoat->mapX < map_origin.x + mapViewColumns()
-                && theBoat->mapY >= map_origin.y
-                && theBoat->mapY < map_origin.y + ADV_TILE_ROWS) {
-                SLimitData boat_limits(
+                && (MapZoomPercent() != 100
+                    || (theBoat->mapX >= map_origin.x
+                        && theBoat->mapX < map_origin.x + mapViewColumns()
+                        && theBoat->mapY >= map_origin.y
+                        && theBoat->mapY < map_origin.y + ADV_TILE_ROWS))) {
+                const SLimitData boat_limits = MapEffectBounds(SLimitData(
                     mapViewOrigin() + scrollX + ADV_TILE_SIZE * (theBoat->mapX - map_origin.x)
                         - ADV_TILE_SIZE,
                     scrollY + ADV_TILE_SIZE * (theBoat->mapY - map_origin.y)
@@ -184,11 +185,12 @@ void advManager::SummonBoat(TSkillMastery level)
                     mapViewOrigin() + scrollX + ADV_TILE_SIZE * (theBoat->mapX - map_origin.x)
                         + HERO_BOAT_WIDTH,
                     scrollY + ADV_TILE_SIZE * (theBoat->mapY - map_origin.y)
-                        + HERO_BOAT_HEIGHT);
-                boat_limits.Clip(mapLimits());
-                gpWindowManager->SaveFizzleSourceX(boat_limits);
-                CompleteDraw(false);
-                gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
+                        + HERO_BOAT_HEIGHT));
+                if (!boat_limits.IsEmpty()) {
+                    gpWindowManager->SaveFizzleSourceX(boat_limits);
+                    CompleteDraw(false);
+                    gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
+                }
             }
             // Retail bug: moving the boat is neither recorded nor sent. A
             // replay shows it in its new place from the start. Waiting
@@ -210,17 +212,18 @@ void advManager::SummonBoat(TSkillMastery level)
             }
         }
 
-        SLimitData boat_limits(
+        const SLimitData boat_limits = MapEffectBounds(SLimitData(
             mapViewOrigin() + scrollX + ADV_TILE_SIZE * (x - map_origin.x) - ADV_TILE_SIZE,
             scrollY + ADV_TILE_SIZE * (y - map_origin.y) - ADV_TILE_SIZE,
             mapViewOrigin() + scrollX + ADV_TILE_SIZE * (x - map_origin.x) + HERO_BOAT_WIDTH,
-            scrollY + ADV_TILE_SIZE * (y - map_origin.y) + HERO_BOAT_HEIGHT);
-        boat_limits.Clip(mapLimits());
+            scrollY + ADV_TILE_SIZE * (y - map_origin.y) + HERO_BOAT_HEIGHT));
 
         SAMPLE2 sample = LoadPlaySample(traits.m_sample);
-        gpWindowManager->SaveFizzleSourceX(boat_limits);
+        if (!boat_limits.IsEmpty())
+            gpWindowManager->SaveFizzleSourceX(boat_limits);
         CompleteDraw(false);
-        gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
+        if (!boat_limits.IsEmpty())
+            gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
         UpdateScreen();
         Reseed();
         WaitEndSample(sample);
@@ -256,7 +259,7 @@ void advManager::SkuttleBoat(TSkillMastery level)
         boat& theBoat = gpGame->boatPool[cell->extraInfo];
         theBoat.restore_cell();
 
-        SLimitData boat_limits(
+        const SLimitData boat_limits = MapEffectBounds(SLimitData(
             mapViewOrigin() + scrollX + ADV_TILE_SIZE * (theBoat.mapX - map_origin.x)
                 - ADV_TILE_SIZE,
             scrollY + ADV_TILE_SIZE * (theBoat.mapY - map_origin.y)
@@ -264,13 +267,14 @@ void advManager::SkuttleBoat(TSkillMastery level)
             mapViewOrigin() + scrollX + ADV_TILE_SIZE * (theBoat.mapX - map_origin.x)
                 + HERO_BOAT_WIDTH,
             scrollY + ADV_TILE_SIZE * (theBoat.mapY - map_origin.y)
-                + HERO_BOAT_HEIGHT);
-        boat_limits.Clip(mapLimits());
+                + HERO_BOAT_HEIGHT));
 
         SAMPLE2 sample = LoadPlaySample(traits.m_sample);
-        gpWindowManager->SaveFizzleSourceX(boat_limits);
+        if (!boat_limits.IsEmpty())
+            gpWindowManager->SaveFizzleSourceX(boat_limits);
         CompleteDraw(false);
-        gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
+        if (!boat_limits.IsEmpty())
+            gpWindowManager->FizzleForwardX(boat_limits, USE_DEFAULT_FADE_TIME);
         // Retail bug: sinking the boat is neither recorded nor sent. A
         // replay does not show the boat at all. Waiting network players
         // still see it until the next saved game arrives.

@@ -117,7 +117,8 @@ enum InputKind {
     inputFocusGained,   // the window has the keyboard
     inputFocusLost,
     inputMenuCommand,   // command; no system draws the menu yet (Window.h)
-    inputClose          // the player closes the window
+    inputClose,         // the player closes the window
+    inputPointerWheel   // x, y, wheelSteps (positive is up)
 };
 
 struct InputEvent {
@@ -130,6 +131,7 @@ struct InputEvent {
     i32 x;
     i32 y;
     i32 command;
+    i32 wheelSteps;
 };
 
 // Takes the next event; false when there is none. The screen is then

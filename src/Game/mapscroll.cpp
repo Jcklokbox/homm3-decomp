@@ -30,6 +30,9 @@ bool isMap(const heroWindow* window)
 // sets the pace; this keeps the others from drawing for nothing.
 const i32 kMapPeriod = 8;  // milliseconds
 u32 g_mapMoved = 0;
+// A zoom deliberately pins a world pixel under the pointer, even when normal
+// scrolling settles at the nearest tile. The next actual scroll releases it.
+bool g_mapZoomAnchor = false;
 
 type_point pointedSquare()
 {
@@ -43,6 +46,7 @@ type_point pointedSquare()
 // False when the map ends there.
 bool moveMap(i32 dx, i32 dy)
 {
+    g_mapZoomAnchor = false;
     g_mapMoved = GameTime::Get();
     const type_point before = pointedSquare();
     const bool moved = gpAdvManager->ScrollByPixels(dx, dy);
@@ -197,7 +201,7 @@ void glideMap(bool held)
         }
     } else {
         g_edge = Glide();
-        if (held)
+        if (held || g_mapZoomAnchor)
             return;
         const Way way = settleStep(g_mapSettle, gpAdvManager->scrollX, gpAdvManager->scrollY, ADV_TILE_SIZE);
         if (way.x || way.y)
@@ -275,6 +279,13 @@ void glideWorld(TViewWorldWindow& world, bool rests, bool held)
     }
 }
 
+}
+
+void HoldMapZoomAnchor()
+{
+    stopMap();
+    g_mapSettle = Settle();
+    g_mapZoomAnchor = true;
 }
 
 i32 MapScrollStep(i32 square)

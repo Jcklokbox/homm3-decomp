@@ -295,6 +295,9 @@ extern i32 gbDrawingPuzzle;
 
 // The screen x of the first column that CompleteDraw draws at the moment.
 i32 tileViewOrigin();
+i32 tileViewOffsetY();
+class Bitmap16Bit;
+Bitmap16Bit* mapDrawTarget();
 
 // Force the map origin to (0, 0) and draw a full shroud.
 extern i32 gbAllBlack;
@@ -432,8 +435,9 @@ public:
     };
     enum EHeroViewTile {
         HERO_VIEW_TILE_X = ADV_TILE_COLUMNS / 2,
-        // No column or row of the view, which begins at -1 (ColumnAt).
-        NO_HOVER = -2,
+        // A sentinel outside every zoomed view and outside every world map
+        // even if get_mouse_map_point packs it into its ten-bit coordinates.
+        NO_HOVER = -512,
         HERO_VIEW_TILE_Y = ADV_TILE_ROWS / 2
     };
     // The moving hero occupies the middle tile of the lower row.
@@ -578,6 +582,7 @@ public:
     i32 lastHoverY;
     i32 scrollX;
     i32 scrollY;
+    i32 mapZoomPercent = 100;
     i32 animFrame;
     i32 animCtr;
     // Pause frame updates and timer catch-up together.
@@ -961,6 +966,12 @@ public:
     // Shows the map so many pixels further east and south. False when it is at
     // its end already.
     bool ScrollByPixels(i32 dx, i32 dy);
+    // The map viewport alone zooms; camera coordinates remain in native pixels.
+    bool ZoomMapBy(i32 direction, i32 screenX, i32 screenY);
+    i32 MapZoomPercent() const { return mapZoomPercent; }
+    i32 MapScreenX(i32 nativeX) const;
+    i32 MapScreenY(i32 nativeY) const;
+    SLimitData MapEffectBounds(SLimitData nativeBounds) const;
 #if HOMM3_SMOOTH_MAP
     // Moves the map until the square is in the middle, before a hero or a town
     // there is chosen. Does nothing where the player does not look at the map.

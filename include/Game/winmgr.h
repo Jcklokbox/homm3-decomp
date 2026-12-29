@@ -89,6 +89,7 @@ public:
     // The pointer's x for a window. Beside a window that fills the game's
     // screen the pointer holds to the edge.
     i32 PointerX(i32 x) const;
+    bool CanZoomAdventureMapAt(i32 x, i32 y) const;
     bool IsTopWindow(const heroWindow* window) const;
     // Takes the width of a display that changed its shape, when it may.
     void FitScreen();

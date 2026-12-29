@@ -339,6 +339,15 @@ void toGame(const ReplayAction& action)
     case ReplayAction::Kind::Move:
         pointerEvent(inputPointerMove, action.x, action.y);
         break;
+    case ReplayAction::Kind::Wheel: {
+        InputEvent event = {};
+        event.kind = inputPointerWheel;
+        event.x = action.x;
+        event.y = action.y;
+        event.wheelSteps = action.rows;
+        g_events.push_back(event);
+        break;
+    }
     case ReplayAction::Kind::LeftDown:
         press(inputLeftDown, action.x, action.y);
         break;
@@ -686,6 +695,26 @@ void hostEvents()
             action.name = SDL_GetScancodeName(scancode);
             if (event.key.down)
                 action.typed = typedBy(event.key);
+            hostInput(action);
+            break;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            // SDL reports inverted (natural scrolling) deltas separately.
+            const float delta = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED
+                ? -event.wheel.y : event.wheel.y;
+            if (!(delta > 0 || delta < 0))
+                break; // horizontal-only or empty motion
+            float fx, fy;
+            if (!SDL_RenderCoordinatesFromWindow(g_renderer,
+                    event.wheel.mouse_x + 0.5f, event.wheel.mouse_y + 0.5f, &fx, &fy))
+                break;
+            if (fx < 0 || fy < 0 || fx >= width() || fy >= kHeight)
+                break; // outside the rendered picture
+            ReplayAction action = hostAction(ReplayAction::Kind::Wheel,
+                static_cast<i32>(SDL_floorf(fx)), static_cast<i32>(SDL_floorf(fy)));
+            // A fraction counts as a step; bound unusually large reports.
+            const float magnitude = std::min(SDL_fabsf(delta), 6.0f);
+            action.rows = static_cast<i32>(SDL_ceilf(magnitude)) * (delta > 0 ? 1 : -1);
             hostInput(action);
             break;
         }
@@ -1136,6 +1165,7 @@ void traceInput(const InputEvent& event)
     if (!trace::on())
         return;
     switch (event.kind) {
+    case inputPointerWheel: trace::event("in wheel %d %d %d", event.x, event.y, event.wheelSteps); break;
     case inputPointerMove: trace::event("in move %d %d", event.x, event.y); break;
     case inputLeftDown: trace::event("in left-down %d %d", event.x, event.y); break;
     case inputLeftUp: trace::event("in left-up %d %d", event.x, event.y); break;

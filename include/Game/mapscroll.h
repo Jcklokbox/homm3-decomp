@@ -16,6 +16,9 @@ constexpr bool StaysBetweenSquares() { return HOMM3_FREE_MAP_SCROLL; }
 
 // A step of a hand that scrolls the maps, in pixels.
 i32 MapScrollStep(i32 square);
+// Cancel pending map glides; preserve an exact wheel-zoom anchor until the
+// player scrolls again, also in the whole-square settling mode.
+void HoldMapZoomAnchor();
 // So many of these steps to the east and south. False where the maps have to
 // wait for the display first, or window is neither of them.
 bool ScrollMapWindow(heroWindow& window, i32 columns, i32 rows);

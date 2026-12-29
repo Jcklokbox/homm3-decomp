@@ -42,6 +42,20 @@ branch began; nothing is carried along it any more.
 A change starts on the branch that owns it and follows the solid arrows from there.
 [How changes move between branches](https://github.com/sushi-shi/homm3-decomp/blob/decomp-complete-4.0/docs/tooling/ripple.md)
 
+## Adventure-map zoom (this branch)
+
+With the pointer over the adventure map, scroll up to zoom in or down to
+zoom out: 50%, 75%, **100%** (initial), 125%, 150%, 200%. Zoom uses discrete
+steps and nearest-neighbor scaling, not a camera animation. It tries to keep the
+world pixel under the pointer in place, limited at the map edges. The zoomed-out
+view draws more terrain tiles rather than shrinking a screenshot of the old view.
+
+Only the adventure viewport changes; the HUD, dialogs, towns and battles keep
+their normal size. The minimap outline follows the visible area. Zoom does not
+expand spell range, alter movement rules or change the save format. The wheel
+does nothing over the HUD or a dialog, while a hero is moving, or outside your
+turn. The separate View World window retains its original controls.
+
 ## Play on Linux
 
 With [Nix](https://nixos.org/download):

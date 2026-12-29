@@ -4739,9 +4739,14 @@ void advManager::FizzleCenter(i32 whichSound)
     }
     launch_sample(gText);
     gpMouseManager->HidePointer();
-    gpWindowManager->SaveFizzleSourceX(0xc0, 0xa0, 0xe0, 0xe0);
+    const SLimitData area = MapZoomPercent() == 100
+        ? SLimitData(0xc0, 0xa0, 0xc0 + 0xe0 - 1, 0xa0 + 0xe0 - 1)
+        : MapEffectBounds(SLimitData(0xc0, 0xa0, 0xc0 + 0xe0 - 1, 0xa0 + 0xe0 - 1));
+    if (!area.IsEmpty())
+        gpWindowManager->SaveFizzleSourceX(area);
     CompleteDraw(false);
-    gpWindowManager->FizzleForwardX(0xc0, 0xa0, 0xe0, 0xe0, 0x41);
+    if (!area.IsEmpty())
+        gpWindowManager->FizzleForwardX(area, 0x41);
     gpMouseManager->ShowPointer(false);
 }
 

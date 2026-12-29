@@ -90,6 +90,7 @@ struct ReplayAction {
         MouseAway,
         MouseHome,
         Gamepad,
+        Wheel,
     };
     std::uint32_t time = 0;
     Kind kind = Kind::Move;
@@ -98,7 +99,7 @@ struct ReplayAction {
     // x counts from where it is on a screen of 800 to the right edge.
     bool fromRight = false;
     // The steps of a scroll, or the pixels of a drag. rows has those of a
-    // zoom.
+    // zoom or wheel.
     i32 columns = 0;
     i32 rows = 0;
     // The width of a screen.

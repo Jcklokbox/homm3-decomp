@@ -70,6 +70,10 @@ void MouseMessageHandler(i32 id, const platform::InputEvent& event)
         return;
     if (gpInputManager->bufferBusy != 0)
         return;
+    if (id == MESSAGE_MOUSE_WHEEL
+        && (!gpWindowManager || !event.wheelSteps
+            || !gpWindowManager->CanZoomAdventureMapAt(event.x, event.y)))
+        return;
     gpInputManager->bufferBusy = 1;
     e = &gpInputManager->iBuffer[gpInputManager->iTail];
     e->id = id;
@@ -77,6 +81,7 @@ void MouseMessageHandler(i32 id, const platform::InputEvent& event)
     e->codeY = event.y;
     e->mouseX = e->codeX;
     e->mouseY = e->codeY;
+    e->extra = id == MESSAGE_MOUSE_WHEEL ? event.wheelSteps : 0;
     e->qualifier = gpInputManager->GetCurrQuals();
     gpInputManager->iTail++;
     gpInputManager->iTail %= inputManager::MAX_NUM_MESSAGES;
@@ -370,6 +375,7 @@ void inputManager::ForceMouseMove()
     e->codeX = gpWindowManager->PointerX(e->codeX);
     e->mouseX = e->codeX;
     e->mouseY = e->codeY;
+    e->extra = 0;
     e->qualifier = GetCurrQuals();
     iTail++;
     iTail %= MAX_NUM_MESSAGES;

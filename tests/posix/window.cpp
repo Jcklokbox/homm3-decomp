@@ -76,6 +76,9 @@ std::string pump()
         const std::string key = std::to_string(event.key) + ' ';
         if (event.kind == platform::inputPointerMove)
             g_got += "m ";
+        else if (event.kind == platform::inputPointerWheel)
+            g_got += "w" + std::to_string(event.x) + "," + std::to_string(event.y)
+                + "," + std::to_string(event.wheelSteps) + ' ';
         else if (event.kind == platform::inputLeftDown)
             g_got += "L ";
         else if (event.kind == platform::inputLeftUp)
@@ -164,6 +167,19 @@ std::string moveMouse(float x, float y)
     event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.x = x;
     event.motion.y = y;
+    SDL_PushEvent(&event);
+    return pump();
+}
+
+std::string wheelMouse(float x, float y, float dx, float dy, SDL_MouseWheelDirection direction)
+{
+    SDL_Event event = {};
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.mouse_x = x;
+    event.wheel.mouse_y = y;
+    event.wheel.x = dx;
+    event.wheel.y = dy;
+    event.wheel.direction = direction;
     SDL_PushEvent(&event);
     return pump();
 }
@@ -395,6 +411,12 @@ i32 main(i32 argc, char** argv)
     // A person's own mouse and keys would get in between.
     if (std::atoi(argv[1]) == 0) {
         checkFocus(folder);
+        expect(wheelMouse(400, 300, 0, 1, SDL_MOUSEWHEEL_NORMAL),
+               "w400,300,1 ", "wheel up is not a click or a move");
+        expect(wheelMouse(400, 300, 0, 2, SDL_MOUSEWHEEL_FLIPPED),
+               "w400,300,-2 ", "a flipped wheel reverses its steps");
+        expect(wheelMouse(400, 300, 1, 0, SDL_MOUSEWHEEL_NORMAL),
+               "", "horizontal wheel motion is not a zoom");
         if (g_wrong)
             return 1;
     }

@@ -6,6 +6,7 @@
 #include "includes.h"
 
 #include <algorithm>
+#include <memory>
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +24,7 @@
 #include "game.h"
 #include "findpath.h"
 #include "mapscroll.h"
+#include "mapzoom.h"
 #include "bitmap816.h"
 #include "netmsg.h"
 #include "remote.h"
@@ -1751,18 +1753,18 @@ void advManager::ProcessMapSelect(const message& msg, type_point& trigger_point,
             switch (showCurrentHero ? HERO : currCell->type) {
             case HERO:
                 HeroQuickView(showCurrentHero ? gpGame->GetCurrHeroId() : currCell->GetHeroId(),
-                              lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX,
-                              lastHoverY * ADV_TILE_SIZE + scrollY, true);
+                              MapScreenX(lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX),
+                              MapScreenY(lastHoverY * ADV_TILE_SIZE + scrollY), true);
                 break;
             case GARRISON:
                 garrison_quick_view(currCell->extraInfo,
-                                    lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX,
-                                    lastHoverY * ADV_TILE_SIZE + scrollY);
+                                    MapScreenX(lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX),
+                                    MapScreenY(lastHoverY * ADV_TILE_SIZE + scrollY));
                 break;
             case TOWN:
                 TownQuickView(currCell->extraInfo,
-                              lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX,
-                              lastHoverY * ADV_TILE_SIZE + scrollY, true);
+                              MapScreenX(lastHoverX * ADV_TILE_SIZE + mapViewOrigin() + scrollX),
+                              MapScreenY(lastHoverY * ADV_TILE_SIZE + scrollY), true);
                 break;
             case MONSTER:
                 MonsterQuickView(currCell, lastHoverX, lastHoverY);
@@ -3421,16 +3423,41 @@ struct TTileView {
     i32 origin;
     i32 left;
     i32 right;
+    i32 height;
+    i32 offsetY;
 };
+
+// The world is drawn at its original 32 pixels per tile and only this picture
+// is scaled. Keep every game coordinate (including a walking hero) in the
+// original view's space. The extra tiles at a smaller zoom are negative and
+// beyond the usual last column or row, rather than a new game coordinate system.
+using mapzoom::floorDiv;
+using mapzoom::View;
+
+static View zoomView(i32 percent)
+{
+    return View(percent, mapViewLeft(), ADVENTURE_VIEW_TOP, mapViewWidth(), ADVENTURE_VIEW_HEIGHT);
+}
+
+static const TTileView* g_zoomDrawingView = nullptr;
+static Bitmap16Bit* g_zoomDrawingTarget = nullptr;
+static std::unique_ptr<Bitmap16Bit> g_zoomPicture;
+
+Bitmap16Bit* mapDrawTarget()
+{
+    return g_zoomDrawingTarget ? g_zoomDrawingTarget : gpWindowManager->screenBitmap;
+}
 
 static const TTileView& tileView()
 {
+    if (g_zoomDrawingView)
+        return *g_zoomDrawingView;
     static TTileView mapView;
     mapView = {
-        mapViewColumns(), mapViewOrigin(), mapViewLeft(), mapViewRight()
+        mapViewColumns(), mapViewOrigin(), mapViewLeft(), mapViewRight(), ADVENTURE_VIEW_HEIGHT, 0
     };
     static const TTileView fixedView = {
-        ADV_TILE_COLUMNS, 0, ADVENTURE_VIEW_LEFT, ADVENTURE_VIEW_RIGHT
+        ADV_TILE_COLUMNS, 0, ADVENTURE_VIEW_LEFT, ADVENTURE_VIEW_RIGHT, ADVENTURE_VIEW_HEIGHT, 0
     };
     return gbDrawingPuzzle ? fixedView : mapView;
 }
@@ -3462,6 +3489,11 @@ inline bool clipToStrip(i32&, i32&, i32&, i32&, i32&, i32&) { return true; }
 i32 tileViewOrigin()
 {
     return tileView().origin;
+}
+
+i32 tileViewOffsetY()
+{
+    return tileView().offsetY;
 }
 
 void advManager::UpdateScreen(i32 bAllowIntermediateMouse, i32 bForceDraw)
@@ -3586,12 +3618,42 @@ void advManager::CompleteDraw(i32 start_x, i32 start_y, i32 z, bool bForceDraw, 
     cursorDrawn = 0;
     redraw_check::mapDrawn();
 
-    // Draw one extra tile on each edge for scrolling.
-    i32 drawwidth = tileView().columns;
-    i32 drawheight = ADV_TILE_ROWS;
+    if (mapZoomPercent != 100 && !gbDrawingPuzzle) {
+        const View zoom = zoomView(mapZoomPercent);
+        const TTileView view = { mapViewColumns(), mapViewOrigin() - zoom.left, 0,
+                                zoom.width, zoom.height, ADVENTURE_VIEW_TOP - zoom.top };
+        // A bitmap with no screen margins and the source view's exact native
+        // dimensions. Leave the original eight-pixel vertical screen offset
+        // because all map layers draw with it.
+        if (!g_zoomPicture || g_zoomPicture->GetWidth() != zoom.width
+            || g_zoomPicture->GetHeight() != zoom.height + ADVENTURE_VIEW_TOP)
+            g_zoomPicture.reset(new Bitmap16Bit(zoom.width, zoom.height + ADVENTURE_VIEW_TOP));
 
-    const RECT squares = { -1, -1, drawwidth, drawheight };
-    DrawSquares(start_x, start_y, z, squares);
+        // Include the cells which may intersect the visible rectangle as the
+        // map scrolls, plus the row above (roads are shifted down half a tile).
+        const RECT squares = {
+            floorDiv(-view.origin - scrollX, ADV_TILE_SIZE) - 1,
+            floorDiv(-view.offsetY - scrollY, ADV_TILE_SIZE) - 1,
+            floorDiv(view.right - 1 - view.origin - scrollX, ADV_TILE_SIZE) + 1,
+            floorDiv(view.height - 1 - view.offsetY - scrollY, ADV_TILE_SIZE) + 1
+        };
+        g_zoomDrawingView = &view;
+        g_zoomDrawingTarget = g_zoomPicture.get();
+        DrawSquares(start_x, start_y, z, squares);
+        g_zoomDrawingTarget = nullptr;
+        g_zoomDrawingView = nullptr;
+
+        // Match the transform used by mouse picking. Nearest neighbor keeps
+        // the original pixel-art palette and doesn't blend the shroud or UI.
+        mapzoom::blit(zoom, mapViewWidth(), ADVENTURE_VIEW_HEIGHT,
+            [](i32 y) { return g_zoomPicture->GetMap(0, ADVENTURE_VIEW_TOP + y); },
+            [](i32 y) { return gpWindowManager->screenBitmap->GetMap(
+                            mapViewLeft(), ADVENTURE_VIEW_TOP + y); });
+    } else {
+        // Draw one extra tile on each edge for scrolling.
+        const RECT squares = { -1, -1, tileView().columns, ADV_TILE_ROWS };
+        DrawSquares(start_x, start_y, z, squares);
+    }
 #if HOMM3_SMOOTH_MAP
     KeepMapPicture();
 #endif
@@ -3821,7 +3883,7 @@ void advManager::DrawHeroPart(i32 part, TDrawParts& heroParts, i32 baseX,
                 HERO_BOAT_SOURCE_X(tilex, HeroCellY),
                 HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
                 tilew, tileh,
-                gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+                mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
                 currHero->GetHflip());
         }
 
@@ -3832,7 +3894,7 @@ void advManager::DrawHeroPart(i32 part, TDrawParts& heroParts, i32 baseX,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
 
         boatIcons[currBoat->type]->DrawHero(
@@ -3842,7 +3904,7 @@ void advManager::DrawHeroPart(i32 part, TDrawParts& heroParts, i32 baseX,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
     } else {
         if (currHero->playerOwner < 0 || currHero->playerOwner >= kNumPlayers)
@@ -3853,7 +3915,7 @@ void advManager::DrawHeroPart(i32 part, TDrawParts& heroParts, i32 baseX,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
 
         cursorIcons[currHero->hero_class]->DrawHero(
@@ -3863,7 +3925,7 @@ void advManager::DrawHeroPart(i32 part, TDrawParts& heroParts, i32 baseX,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
     }
 }
@@ -3890,7 +3952,7 @@ void advManager::DrawHeroPartShadow(i32 part, TDrawParts& heroParts,
                 HERO_BOAT_SOURCE_X(tilex, HeroCellY),
                 HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
                 tilew, tileh,
-                gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+                mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
                 currHero->GetHflip());
         }
 
@@ -3901,7 +3963,7 @@ void advManager::DrawHeroPartShadow(i32 part, TDrawParts& heroParts,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
 
         boatIcons[currBoat->type]->DrawHeroShadow(
@@ -3911,7 +3973,7 @@ void advManager::DrawHeroPartShadow(i32 part, TDrawParts& heroParts,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
     } else {
         if (currHero->playerOwner < 0 || currHero->playerOwner >= kNumPlayers)
@@ -3922,7 +3984,7 @@ void advManager::DrawHeroPartShadow(i32 part, TDrawParts& heroParts,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
 
         cursorIcons[currHero->hero_class]->DrawHeroShadow(
@@ -3932,7 +3994,7 @@ void advManager::DrawHeroPartShadow(i32 part, TDrawParts& heroParts,
             HERO_BOAT_SOURCE_X(tilex, HeroCellY),
             HERO_BOAT_SOURCE_Y(tiley, HeroCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currHero->GetHflip());
     }
 }
@@ -3952,7 +4014,7 @@ void advManager::DrawBoatPart(i32 part, TDrawParts& boatParts, i32 baseX,
             HERO_BOAT_SOURCE_X(tilex, BoatCellY),
             HERO_BOAT_SOURCE_Y(tiley, BoatCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currBoat->GetHflip());
     }
 
@@ -3962,7 +4024,7 @@ void advManager::DrawBoatPart(i32 part, TDrawParts& boatParts, i32 baseX,
         HERO_BOAT_SOURCE_X(tilex, BoatCellY),
         HERO_BOAT_SOURCE_Y(tiley, BoatCellX),
         tilew, tileh,
-        gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+        mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
         currBoat->GetHflip());
 }
 
@@ -3981,7 +4043,7 @@ void advManager::DrawBoatPartShadow(i32 part, TDrawParts& boatParts,
             HERO_BOAT_SOURCE_X(tilex, BoatCellY),
             HERO_BOAT_SOURCE_Y(tiley, BoatCellX),
             tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             currBoat->GetHflip());
     }
 
@@ -3991,7 +4053,7 @@ void advManager::DrawBoatPartShadow(i32 part, TDrawParts& boatParts,
         HERO_BOAT_SOURCE_X(tilex, BoatCellY),
         HERO_BOAT_SOURCE_Y(tiley, BoatCellX),
         tilew, tileh,
-        gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+        mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
         currBoat->GetHflip());
 }
 
@@ -4065,7 +4127,7 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
 
     thisCell = GetCell(srcX, srcY, z);
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4084,8 +4146,8 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     if (baseX + tilew > view.right) {
         tilew = view.right - baseX;
     }
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT) {
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height) {
+        tileh = view.height - baseY;
     }
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
@@ -4119,7 +4181,7 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                                         * ADV_TILE_SIZE,
                                     tiley + (ObjType->Height - ObjCell->CellY - 1)
                                         * ADV_TILE_SIZE,
-                                    tilew, tileh, gpWindowManager->screenBitmap,
+                                    tilew, tileh, mapDrawTarget(),
                                     baseX, baseY + ADVENTURE_SCREEN_Y, false);
                             }
                         } else if (hasFlag(ObjType->Type)) {
@@ -4138,7 +4200,7 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                                     * ADV_TILE_SIZE,
                                 tiley + (ObjType->Height - ObjCell->CellY - 1)
                                     * ADV_TILE_SIZE,
-                                tilew, tileh, gpWindowManager->screenBitmap,
+                                tilew, tileh, mapDrawTarget(),
                                 baseX, baseY + ADVENTURE_SCREEN_Y,
                                 gGamePalette->Palette[ADV_PLAYER_COLOR_BASE + owner], false);
                         } else if (ObjCell->ObjectIndex == monAttackObjIndex) {
@@ -4149,7 +4211,7 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                                     * ADV_TILE_SIZE,
                                 tiley + (ObjType->Height - ObjCell->CellY - 1)
                                     * ADV_TILE_SIZE,
-                                tilew, tileh, gpWindowManager->screenBitmap,
+                                tilew, tileh, mapDrawTarget(),
                                 baseX, baseY + ADVENTURE_SCREEN_Y, false);
                         } else {
                             SprPtr->DrawAdvObj(
@@ -4159,7 +4221,7 @@ void advManager::DrawAdvObj(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                                     * ADV_TILE_SIZE,
                                 tiley + (ObjType->Height - ObjCell->CellY - 1)
                                     * ADV_TILE_SIZE,
-                                tilew, tileh, gpWindowManager->screenBitmap,
+                                tilew, tileh, mapDrawTarget(),
                                 baseX, baseY + ADVENTURE_SCREEN_Y, false);
                         }
                     }
@@ -4271,7 +4333,7 @@ void advManager::DrawAdvObjShadow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 dest
 
     thisCell = GetCell(type_point(srcX, srcY, z));
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4289,8 +4351,8 @@ void advManager::DrawAdvObjShadow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 dest
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
@@ -4318,7 +4380,7 @@ void advManager::DrawAdvObjShadow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 dest
                             % SprPtr->GetNumFrames(),
                         tilex + (ObjType->Width - ObjCell->CellX - 1) * ADV_TILE_SIZE,
                         tiley + (ObjType->Height - ObjCell->CellY - 1) * ADV_TILE_SIZE,
-                        tilew, tileh, gpWindowManager->screenBitmap,
+                        tilew, tileh, mapDrawTarget(),
                         baseX, baseY + ADVENTURE_SCREEN_Y, false);
                 }
             } else {
@@ -4328,7 +4390,7 @@ void advManager::DrawAdvObjShadow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 dest
                         monAttackSpriteIndex * 2 + monAttackFlip,
                         tilex + (ObjType->Width - ObjCell->CellX - 1) * ADV_TILE_SIZE,
                         tiley + (ObjType->Height - ObjCell->CellY - 1) * ADV_TILE_SIZE,
-                        tilew, tileh, gpWindowManager->screenBitmap,
+                        tilew, tileh, mapDrawTarget(),
                         baseX, baseY + ADVENTURE_SCREEN_Y, false);
                 } else {
                     SprPtr->DrawAdvObjShadow(
@@ -4337,7 +4399,7 @@ void advManager::DrawAdvObjShadow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 dest
                             % SprPtr->GetNumFrames(),
                         tilex + (ObjType->Width - ObjCell->CellX - 1) * ADV_TILE_SIZE,
                         tiley + (ObjType->Height - ObjCell->CellY - 1) * ADV_TILE_SIZE,
-                        tilew, tileh, gpWindowManager->screenBitmap,
+                        tilew, tileh, mapDrawTarget(),
                         baseX, baseY + ADVENTURE_SCREEN_Y, false);
                 }
             }
@@ -4395,7 +4457,7 @@ void advManager::DrawRiver(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
         return;
 
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4413,14 +4475,14 @@ void advManager::DrawRiver(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
     riverTileset[thisCell->RiverSet]->DrawTile(
         thisCell->RiverIndex, tilex, tiley, tilew, tileh,
-        gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+        mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
         thisCell->RiverFlippedHorizontal,
         thisCell->RiverFlippedVertical);
 }
@@ -4447,7 +4509,7 @@ void advManager::DrawRoad(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
     // Roads join the centers of adjacent tiles. Start half a tile
     // down and clip that half again at the southern edge.
-    baseY = destY * ADV_TILE_SIZE + scrollY + ADV_TILE_SIZE / 2;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY + ADV_TILE_SIZE / 2;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4471,8 +4533,8 @@ void advManager::DrawRoad(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
 #if !HOMM3_SMOOTH_MAP
     if (srcY == MAP_HEIGHT - 1)
         tileh -= ADV_TILE_SIZE / 2;
@@ -4482,7 +4544,7 @@ void advManager::DrawRoad(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
 
     roadTileset[thisCell->RoadSet]->DrawTile(
         thisCell->RoadIndex, tilex, tiley, tilew, tileh,
-        gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+        mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
         thisCell->RoadFlippedHorizontal,
         thisCell->RoadFlippedVertical);
 }
@@ -4507,7 +4569,7 @@ void advManager::DrawArrowShadow(i32 srcX, i32 srcY, i32 z, i32 destX,
         return;
 
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4525,13 +4587,13 @@ void advManager::DrawArrowShadow(i32 srcX, i32 srcY, i32 z, i32 destX,
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
     arrowTileset->DrawTileShadow(arrow - 1, tilex, tiley, tilew, tileh,
-                                 gpWindowManager->screenBitmap, baseX,
+                                 mapDrawTarget(), baseX,
                                  baseY + ADVENTURE_SCREEN_Y, false, false);
 }
 
@@ -4554,7 +4616,7 @@ void advManager::DrawArrow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
         return;
 
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4572,13 +4634,13 @@ void advManager::DrawArrow(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
     arrowTileset->DrawTile(arrow - 1, tilex, tiley, tilew, tileh,
-                           gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+                           mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
                            false, false);
 }
 
@@ -4596,7 +4658,7 @@ void advManager::DrawShroud(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     bool bCloudFlip = false;
 
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     i32 tilex = 0;
     i32 tiley = 0;
     i32 tilew = ADV_TILE_SIZE;
@@ -4614,8 +4676,8 @@ void advManager::DrawShroud(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
@@ -4641,7 +4703,7 @@ void advManager::DrawShroud(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
             i32 tile_id = ((srcX * 85 ^ srcY * 85) / 64) & 3;
             starTileset->DrawShroudTile(
                 tile_id, tilex, tiley, tilew, tileh,
-                gpWindowManager->screenBitmap, baseX,
+                mapDrawTarget(), baseX,
                 baseY + ADVENTURE_SCREEN_Y, false, false);
             return;
         }
@@ -4660,7 +4722,7 @@ void advManager::DrawShroud(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     if (bCloudCover)
         cloudIcons->DrawShroudTile(
             iCloudType - 1, tilex, tiley, tilew, tileh,
-            gpWindowManager->screenBitmap, baseX,
+            mapDrawTarget(), baseX,
             baseY + ADVENTURE_SCREEN_Y, bCloudFlip, false);
 }
 
@@ -4681,7 +4743,7 @@ void advManager::DrawUnderlay(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     thisCell = GetCell(type_point(srcX, srcY, z));
 
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4699,8 +4761,8 @@ void advManager::DrawUnderlay(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
@@ -4731,7 +4793,7 @@ void advManager::DrawUnderlay(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                             % SprPtr->GetNumFrames(),
                         tilex + (ObjType->Width - ObjCell->CellX - 1) * ADV_TILE_SIZE,
                         tiley + (ObjType->Height - ObjCell->CellY - 1) * ADV_TILE_SIZE,
-                        tilew, tileh, gpWindowManager->screenBitmap,
+                        tilew, tileh, mapDrawTarget(),
                         baseX, baseY + ADVENTURE_SCREEN_Y,
                         gGamePalette->Palette[ADV_PLAYER_COLOR_BASE + owner], false);
                 } else {
@@ -4740,7 +4802,7 @@ void advManager::DrawUnderlay(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
                             % SprPtr->GetNumFrames(),
                         tilex + (ObjType->Width - ObjCell->CellX - 1) * ADV_TILE_SIZE,
                         tiley + (ObjType->Height - ObjCell->CellY - 1) * ADV_TILE_SIZE,
-                        tilew, tileh, gpWindowManager->screenBitmap,
+                        tilew, tileh, mapDrawTarget(),
                         baseX, baseY + ADVENTURE_SCREEN_Y, false);
                 }
             }
@@ -4775,7 +4837,7 @@ void advManager::DrawGround(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
 
     thisCell = GetCell(type_point(srcX, srcY, z));
     baseX = destX * ADV_TILE_SIZE + scrollX + view.origin;
-    baseY = destY * ADV_TILE_SIZE + scrollY;
+    baseY = destY * ADV_TILE_SIZE + scrollY + view.offsetY;
     tilex = 0;
     tiley = 0;
     tilew = ADV_TILE_SIZE;
@@ -4793,8 +4855,8 @@ void advManager::DrawGround(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
     }
     if (baseX + tilew > view.right)
         tilew = view.right - baseX;
-    if (baseY + tileh > ADVENTURE_SCREEN_HEIGHT)
-        tileh = ADVENTURE_SCREEN_HEIGHT - baseY;
+    if (baseY + tileh > view.height)
+        tileh = view.height - baseY;
     if (tilew <= 0 || tileh <= 0 || !clipToStrip(baseX, baseY, tilex, tiley, tilew, tileh))
         return;
 
@@ -4829,12 +4891,12 @@ void advManager::DrawGround(i32 srcX, i32 srcY, i32 z, i32 destX, i32 destY)
 
         borderTileset->DrawTile(
             iTile, tilex, tiley, tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             false, false);
     } else {
         groundTileset[thisCell->GroundSet]->DrawTile(
             thisCell->GroundIndex, tilex, tiley, tilew, tileh,
-            gpWindowManager->screenBitmap, baseX, baseY + ADVENTURE_SCREEN_Y,
+            mapDrawTarget(), baseX, baseY + ADVENTURE_SCREEN_Y,
             thisCell->GroundFlippedHorizontal,
             thisCell->GroundFlippedVertical);
     }
@@ -5297,7 +5359,17 @@ void advManager::UpdateRadar(type_point origin, bool updateFlag,
     if (spr_h < 0)
         spr_h = 0;
 
-    if (!bSkipMarkerDraw) {
+    if (!gbInViewWorld && mapZoomPercent != 100) {
+        const View zoom = zoomView(mapZoomPercent);
+        const i32 x = origin.x * ADV_TILE_SIZE - scrollX + zoom.left - mapViewOrigin();
+        const i32 y = origin.y * ADV_TILE_SIZE - scrollY + zoom.top - ADVENTURE_VIEW_TOP;
+        const i32 l = max(0, floorDiv(x * radar_w, MAP_WIDTH * ADV_TILE_SIZE));
+        const i32 t = max(0, floorDiv(y * radar_h, MAP_HEIGHT * ADV_TILE_SIZE));
+        const i32 r = min(radar_w, -floorDiv(-(x + zoom.width) * radar_w, MAP_WIDTH * ADV_TILE_SIZE));
+        const i32 b = min(radar_h, -floorDiv(-(y + zoom.height) * radar_h, MAP_HEIGHT * ADV_TILE_SIZE));
+        if (l < r && t < b)
+            gpWindowManager->screenBitmap->FrameRect(radar_x + l, radar_y + t, r - l, b - t, 0xffff);
+    } else if (!bSkipMarkerDraw) {
         if (!screenMargin())
             radarIcons->DrawInterface(frame, spr_x, spr_y, spr_w, spr_h,
                                       gpWindowManager->screenBitmap, scr_x, scr_y,
@@ -6270,8 +6342,8 @@ void advManager::QuickInfo(i32 cellX, i32 cellY, i32 z)
     i32 height;
     get_quickview_size(gText, &width, &height);
 
-    i32 x = cellX * ADV_TILE_SIZE + mapViewOrigin() + scrollX;
-    i32 y = cellY * ADV_TILE_SIZE + scrollY;
+    i32 x = MapScreenX(cellX * ADV_TILE_SIZE + mapViewOrigin() + scrollX);
+    i32 y = MapScreenY(cellY * ADV_TILE_SIZE + scrollY);
     if (x < mapViewLeft())
         x = mapViewLeft();
     if (y < ADVENTURE_VIEW_TOP)
@@ -6709,10 +6781,10 @@ void advManager::MonsterQuickView(const NewmapCell* cell, i32 cellx, i32 celly)
     }
     const i32 margin = gpWindowManager->screenBitmap->GetMargin();
     infowin->x = limit(infowin->width / 2 - margin,
-                      cellx * ADV_TILE_SIZE + mapViewOrigin() + scrollX,
+                      MapScreenX(cellx * ADV_TILE_SIZE + mapViewOrigin() + scrollX),
                       SCREEN_WIDTH + margin - infowin->width / 2 - 1)
                 - infowin->width / 2;
-    infowin->y = limit(infowin->height / 2, celly * ADV_TILE_SIZE + scrollY,
+    infowin->y = limit(infowin->height / 2, MapScreenY(celly * ADV_TILE_SIZE + scrollY),
                       SCREEN_HEIGHT - infowin->height / 2 - 1)
                 - infowin->height / 2;
     infowin->QuickWindowWait();
@@ -7660,7 +7732,7 @@ static void grabMapPicture(i32 left, i32 top)
 // Any other drawing of the whole map may show something new.
 void advManager::KeepMapPicture()
 {
-    g_mapPicture.holds = g_mapPicture.wanted && !cursorVisible && !gbDrawingPuzzle && !gbAllBlack;
+    g_mapPicture.holds = g_mapPicture.wanted && mapZoomPercent == 100 && !cursorVisible && !gbDrawingPuzzle && !gbAllBlack;
     if (!g_mapPicture.holds)
         return;
     grabMapPicture(map_origin.x * ADV_TILE_SIZE - scrollX, map_origin.y * ADV_TILE_SIZE - scrollY);
@@ -7769,7 +7841,7 @@ void advManager::DrawChangedSquares(bool animated, bool cycled)
 bool advManager::SlideMap()
 {
     PollSound();
-    if (!g_mapPicture.holds || cursorVisible || !bShowIt || gbRemoteOn || gbAllBlack || DebugShowFPS
+    if (mapZoomPercent != 100 || !g_mapPicture.holds || cursorVisible || !bShowIt || gbRemoteOn || gbAllBlack || DebugShowFPS
         || g_mapPicture.z != map_origin.z || g_mapPicture.watcher != giCurWatchPlayerBit
         || g_mapPicture.picture->GetWidth() != mapPictureWidth()
         || GameTime::ElapsedSince(g_mapPicture.drawnAt) > kWholeMapPeriod)
@@ -7836,7 +7908,7 @@ bool advManager::ScrollByPixels(i32 dx, i32 dy)
     scrollX = offsetX;
     scrollY = offsetY;
     g_scrolledAt = GameTime::Get();
-    if (moved)
+    if (moved || mapZoomPercent != 100)
         UpdateRadar(true, true, false, false, false);
 #if HOMM3_SMOOTH_MAP
     if (!SlideMap()) {
@@ -7909,13 +7981,92 @@ bool advManager::GlidesFromLastTurn(type_point origin)
 
 i32 advManager::ColumnAt(i32 x) const
 {
+    if (mapZoomPercent != 100 && !gbDrawingPuzzle)
+        return floorDiv(zoomView(mapZoomPercent).nativeX(x) - mapViewOrigin() - scrollX, ADV_TILE_SIZE);
     // At most half a square is missing to 0, so that this divides none below.
     return (x - mapViewOrigin() - scrollX + ADV_TILE_SIZE) / ADV_TILE_SIZE - 1;
 }
 
 i32 advManager::RowAt(i32 y) const
 {
+    if (mapZoomPercent != 100 && !gbDrawingPuzzle)
+        return floorDiv(zoomView(mapZoomPercent).nativeY(y) - ADVENTURE_VIEW_TOP - scrollY, ADV_TILE_SIZE);
+    // Preserve the retail picking offset at the unchanged original level.
     return (y - scrollY + ADV_TILE_SIZE) / ADV_TILE_SIZE - 1;
+}
+
+i32 advManager::MapScreenX(i32 nativeX) const
+{
+    if (mapZoomPercent == 100 || gbDrawingPuzzle)
+        return nativeX;
+    const View view = zoomView(mapZoomPercent);
+    return view.screenX(nativeX);
+}
+
+i32 advManager::MapScreenY(i32 nativeY) const
+{
+    if (mapZoomPercent == 100 || gbDrawingPuzzle)
+        return nativeY;
+    const View view = zoomView(mapZoomPercent);
+    return view.screenY(nativeY + ADVENTURE_VIEW_TOP);
+}
+
+SLimitData advManager::MapEffectBounds(SLimitData source) const
+{
+    if (mapZoomPercent == 100 || gbDrawingPuzzle) {
+        source.Clip(mapLimits());
+        return source;
+    }
+    const View view = zoomView(mapZoomPercent);
+    SLimitData result(view.screenX(source.iMinX), view.screenY(source.iMinY + ADVENTURE_VIEW_TOP),
+                      view.screenX(source.iMaxX + 1) - 1,
+                      view.screenY(source.iMaxY + 1 + ADVENTURE_VIEW_TOP) - 1);
+    result.Clip(SLimitData(mapViewLeft(), ADVENTURE_VIEW_TOP,
+                           mapViewRight() - 1, ADVENTURE_VIEW_BOTTOM - 1));
+    return result;
+}
+
+bool advManager::ZoomMapBy(i32 direction, i32 screenX, i32 screenY)
+{
+    if (!direction || !MayFitScreen() || !bShowIt || gbInViewWorld || gbDrawingPuzzle || gbInReplay || gbAllBlack)
+        return false;
+    const i32 levels[] = { 50, 75, 100, 125, 150, 200 };
+    const i32 count = sizeof(levels) / sizeof(levels[0]);
+    i32 index = 0;
+    while (index + 1 < count && levels[index] != mapZoomPercent)
+        ++index;
+    const i32 next = limit(0, index + limit(-count, direction, count), count - 1);
+    if (next == index)
+        return false;
+
+    const View oldView = zoomView(mapZoomPercent);
+    const View newView = zoomView(levels[next]);
+    // Keep the world pixel under the pointer in place, unless that would
+    // scroll further than the normal adventure-map camera permits.
+    const i32 x = limit(-mapViewTileX() * ADV_TILE_SIZE,
+        map_origin.x * ADV_TILE_SIZE - scrollX + oldView.nativeX(screenX) - newView.nativeX(screenX),
+        (MAP_WIDTH - 1 - mapViewTileX()) * ADV_TILE_SIZE);
+    const i32 y = limit(-HERO_VIEW_TILE_Y * ADV_TILE_SIZE,
+        map_origin.y * ADV_TILE_SIZE - scrollY + oldView.nativeY(screenY) - newView.nativeY(screenY),
+        (MAP_HEIGHT - 1 - HERO_VIEW_TILE_Y) * ADV_TILE_SIZE);
+    DemobilizeCurrHero(false, false);
+    mapZoomPercent = levels[next];
+    if (mapZoomPercent == 100)
+        g_zoomPicture.reset();
+    i32 column, row;
+    splitPixels(x, column, scrollX);
+    splitPixels(y, row, scrollY);
+    map_origin.x = column;
+    map_origin.y = row;
+    HoldMapZoomAnchor();
+#if HOMM3_SMOOTH_MAP
+    g_mapPicture.holds = false;
+#endif
+    UpdateRadar(true, true, false, false, false);
+    CompleteDraw(false);
+    UpdateScreen();
+    ForceNewHover();
+    return true;
 }
 
 bool advManager::IsBetweenSquares() const

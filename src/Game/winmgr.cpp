@@ -23,6 +23,7 @@
 #include "window.h"
 #include "wingraph.h"
 #include "advmgr.h"
+#include "adventuremapwindow.h"
 #include "smackmgr.h"
 
 // The outermost dialog disables the menus until the last dialog closes.
@@ -109,8 +110,23 @@ void heroWindowManager::Close()
     status = STATUS_INACTIVE;
 }
 
+bool heroWindowManager::CanZoomAdventureMapAt(i32 x, i32 y) const
+{
+    return gbForegroundApp && !gbInDialog && !gbInReplay && !NoFocus::any()
+        && gpAdvManager && gpAdvManager->MayFitScreen()
+        && tailWindow == gpAdvManager->advWindow && !tailWindow->IsAsleep()
+        && x >= mapViewLeft() && x < mapViewRight()
+        && y >= ADVENTURE_VIEW_TOP && y < ADVENTURE_VIEW_BOTTOM;
+}
+
 i32 heroWindowManager::Main(message& msg)
 {
+    // A wheel cannot become a widget click or reach a different window.
+    if (msg.id == MESSAGE_MOUSE_WHEEL) {
+        if (CanZoomAdventureMapAt(msg.mouseX, msg.mouseY))
+            gpAdvManager->ZoomMapBy(static_cast<i32>(msg.extra), msg.mouseX, msg.mouseY);
+        return MESSAGE_DISPATCH_CONSUME;
+    }
     i32 result = 0;
 
     heroWindow* w = tailWindow;

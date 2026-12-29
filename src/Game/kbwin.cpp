@@ -77,6 +77,9 @@ static void AppEvent(const platform::InputEvent& event)
         case platform::inputPointerMove:
             MouseMessageHandler(MESSAGE_MOUSE_MOVE, event);
             break;
+        case platform::inputPointerWheel:
+            MouseMessageHandler(MESSAGE_MOUSE_WHEEL, event);
+            break;
         case platform::inputLeftDown:
             MouseMessageHandler(MESSAGE_LEFT_BUTTON_DOWN, event);
             break;

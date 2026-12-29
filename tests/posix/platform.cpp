@@ -242,6 +242,8 @@ void checkReplayFormat()
         "+1 drag 300 200 20 -10\n"
         "+1 scroll-end\n"
         "+1 zoom 300 200 -2\n"
+        "+1 wheel 300 200 -2\n"
+        "+1 wheel 725r 300 1\n"
         "+1 mouse-away\n"
         "+1 mouse-home\n"
         "+1 gamepad leads\n"
@@ -251,7 +253,7 @@ void checkReplayFormat()
     std::vector<platform::ReplayAction> actions;
     std::string error;
     check(platform::parseReplay(script, actions, error), "the replay parses: " + error);
-    check(actions.size() == 27, "twenty-seven actions");
+    check(actions.size() == 29, "twenty-nine actions");
     std::string written;
     for (const platform::ReplayAction& action : actions)
         written += platform::formatAction(action) + "\n";
