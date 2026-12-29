@@ -2,17 +2,13 @@
 #define HOMM3_QUEUECARD_H
 
 #include "fixed_ints.h"
+#include "uilayout.h"
 #include "Platform/Window.h"
 #include <algorithm>
 
 namespace queuecard {
 
-struct Rect {
-    i32 x,y,width,height;
-    constexpr bool contains(i32 px,i32 py) const {
-        return px>=x && py>=y && px<x+width && py<y+height;
-    }
-};
+using uilayout::Rect;
 
 // The original 600px screen remains an explicit compact fallback. The
 // extended battle canvas reserves a genuine extra strip below the unchanged
@@ -23,7 +19,32 @@ struct BarLayout {
     Rect surrender,retreat,options,autoCombat,cast,wait,defend;
     Rect placementNext,placementEnd;
 };
-constexpr BarLayout layout(bool extended)
+// The compact fallback is a legacy resource with fixed sockets. Only the
+// two-row bar is composed; its children have independent reusable layouts.
+constexpr BarLayout extendedLayout(Rect bar)
+{
+    using namespace uilayout;
+    constexpr i32 controlWidth=48,controlHeight=36;
+    const Rect content=inset(bar,{4,3,4,3});
+    const auto columns=arrange(content,Axis::Row,
+        std::array{fixed(2*controlWidth+1),fill(),fixed(2*controlWidth)});
+    const auto timeline=arrange(columns[1],Axis::Column,
+        std::array{fixed(54),fill()},1);
+    const auto controls=[&](Rect group) constexpr {
+        const auto rows=arrange(inset(group,{0,1,0,0}),Axis::Column,
+            std::array{fixed(controlHeight),fixed(controlHeight)},2);
+        return std::array{slot(rows[0],controlWidth,0,0),slot(rows[0],controlWidth,0,1),
+                          slot(rows[1],controlWidth,0,0),slot(rows[1],controlWidth,0,1)};
+    };
+    const auto left=controls(columns[0]),right=controls(columns[2]);
+    const auto placement=anchor(bar,408,controlHeight,Align::Center,Align::Center);
+    const auto placementButtons=arrange(placement,Axis::Row,std::array{fixed(198),fixed(198)},12);
+    return {true,bar,timeline[0],timeline[1],
+        {bar.x,bar.y,0,0},{bar.x,bar.y,0,0},
+        left[0],left[1],left[2],left[3],right[1],right[2],right[3],
+        placementButtons[0],placementButtons[1]};
+}
+constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
 {
     if (!extended)
         return {false,{0,556,800,platform::kLegacyCanvasHeight-556},{214,563,400,32},{214,563,400,32},
@@ -31,20 +52,20 @@ constexpr BarLayout layout(bool extended)
             {54,561,48,36},{105,561,48,36},{3,561,48,36},{156,561,48,36},
             {645,561,48,36},{696,561,48,36},{747,561,48,36},
             {213,560,198,36},{419,560,198,36}};
-    return {true,{0,556,800,platform::kBattleCanvasHeight-556},{101,559,599,54},{101,614,599,23},
-        {0,556,0,0},{0,556,0,0},
-        {4,560,48,36},{52,560,48,36},{4,598,48,36},{52,598,48,36},
-        {748,560,48,36},{700,598,48,36},{748,598,48,36},
-        {196,580,198,36},{406,580,198,36}};
+    return extendedLayout({0,556,width,(actualHeight?actualHeight:platform::kBattleCanvasHeight)-556});
 }
 
 constexpr i32 cardWidth(bool extended) { return extended?39:65; }
 constexpr i32 cardGap(bool extended) { return extended?1:2; }
-constexpr i32 maxSlots(bool extended) {
-    return (layout(extended).queue.width+cardGap(extended))/(cardWidth(extended)+cardGap(extended));
+constexpr i32 maxSlots(bool extended,Rect region) {
+    return uilayout::capacity(region.width,cardWidth(extended),cardGap(extended));
+}
+constexpr i32 maxSlots(bool extended) { return maxSlots(extended,layout(extended).queue); }
+constexpr i32 pageStart(bool extended,Rect region,i32 requested,i32 count) {
+    return std::clamp(requested,0,std::max(0,count-maxSlots(extended,region)));
 }
 constexpr i32 pageStart(bool extended,i32 requested,i32 count) {
-    return std::clamp(requested,0,std::max(0,count-maxSlots(extended)));
+    return pageStart(extended,layout(extended).queue,requested,count);
 }
 
 struct Cards {
@@ -52,7 +73,7 @@ struct Cards {
     Rect region;
     i32 start,count,width,firstX;
     constexpr i32 gap() const { return cardGap(extended); }
-    constexpr Rect card(i32 slot) const { return {firstX+slot*(width+gap()),region.y,width,region.height}; }
+    constexpr Rect card(i32 slot) const { return uilayout::slot(region,width,gap(),slot); }
     constexpr Rect portrait(i32 slot) const {
         const Rect c=card(slot);
         return extended ? Rect{c.x+2,c.y+2,c.width-4,c.height-20}
@@ -72,13 +93,15 @@ struct Cards {
 
 // A slot always has the same native pitch at a given layout. The compositor
 // alone scales the UI to the user's display. Advancing turns cannot resize it.
-constexpr Cards cards(bool extended,i32 itemCount,i32 page)
+constexpr Cards cards(bool extended,Rect region,i32 itemCount,i32 page)
 {
-    const Rect region=layout(extended).queue;
-    const i32 start=pageStart(extended,page,itemCount);
-    const i32 count=std::clamp(itemCount-start,0,maxSlots(extended));
+    const i32 start=pageStart(extended,region,page,itemCount);
+    const i32 count=std::clamp(itemCount-start,0,maxSlots(extended,region));
     if (!count) return {extended,region,start,0,0,region.x};
     return {extended,region,start,count,cardWidth(extended),region.x};
+}
+constexpr Cards cards(bool extended,i32 itemCount,i32 page) {
+    return cards(extended,layout(extended).queue,itemCount,page);
 }
 constexpr i32 slotAt(const Cards& c,i32 x,i32 y)
 {

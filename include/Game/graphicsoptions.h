@@ -2,19 +2,14 @@
 #define HOMM3_GRAPHICSOPTIONS_H
 
 #include "fixed_ints.h"
+#include "uilayout.h"
 #include <algorithm>
 
 namespace graphicsoptions {
 
 // Native game coordinates; the enclosing window adds its position and the
 // platform adds physical screen margins. Right/bottom edges are exclusive.
-struct Rect {
-    i32 x, y, width, height;
-    constexpr bool contains(i32 px, i32 py) const
-    {
-        return px >= x && py >= y && px < x + width && py < y + height;
-    }
-};
+using uilayout::Rect;
 
 constexpr i32 dialogWidth = 448;
 constexpr i32 dialogHeight = 256;

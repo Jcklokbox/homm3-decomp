@@ -189,17 +189,18 @@ TCombatOptionsWindow::TCombatOptionsWindow()
 
     // One aligned row of the original gold command buttons, with Default
     // above Return (as in the HD reference). No gameplay/permission changes.
-    Widgets.push_back(nativeButton(layout::action(0), TMainMenu::LOAD_GAME_ID,
+    const auto footer = layout::footer({0,0,width,height});
+    Widgets.push_back(nativeButton(footer.actions[0], TMainMenu::LOAD_GAME_ID,
         "soload.def", 1, 0, KEYCODE_L, gSystemOptionsHelp[1].Rollover));
-    Widgets.push_back(nativeButton(layout::action(1), TMainMenu::RESTART_ID,
+    Widgets.push_back(nativeButton(footer.actions[1], TMainMenu::RESTART_ID,
         "sorstrt.def", 1, 0, KEYCODE_R, gSystemOptionsHelp[3].Rollover));
-    Widgets.push_back(nativeButton(layout::action(2), TMainMenu::MAIN_MENU_ID,
+    Widgets.push_back(nativeButton(footer.actions[2], TMainMenu::MAIN_MENU_ID,
         "somain.def", 1, 0, KEYCODE_M, gSystemOptionsHelp[0].Rollover));
-    button* accept = nativeButton(layout::action(3), DIALOG_RETURN_OK,
+    button* accept = nativeButton(footer.actions[3], DIALOG_RETURN_OK,
         "soretrn.def", 1, 0, KEYCODE_ENTER, gCombatOptionsHelp[0].Rollover);
     accept->set_hotkey(KEYCODE_ESCAPE);
     Widgets.push_back(accept);
-    Widgets.push_back(nativeButton(layout::reset, DEFAULT_ID,
+    Widgets.push_back(nativeButton(footer.reset, DEFAULT_ID,
         "codefaul.def", 1, 0, 0, gCombatOptionsHelp[1].Rollover));
 
     // TDialogBox has already registered the skin. Add only our contents.

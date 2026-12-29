@@ -215,6 +215,55 @@ void cardGeometry()
     }
     std::printf("Battle queue card geometry: %u nonempty page states, both heights and 3 widths\n",cases);
 }
+void composedLayout()
+{
+    using namespace uilayout;
+    const auto bar=qc::layout(true);
+    check(bar.queue.x==101 && bar.queue.y==559 && bar.queue.width==599 && bar.queue.height==54 &&
+          bar.log.x==101 && bar.log.y==614 && bar.log.width==599 && bar.log.height==23 &&
+          bar.surrender.x==4 && bar.surrender.y==560 && bar.retreat.x==52 &&
+          bar.options.y==598 && bar.cast.x==748 && bar.wait.x==700 &&
+          bar.placementNext.x==196 && bar.placementEnd.x==406,
+          "V13 approved positions preserved at actual 800x640 logical resolution");
+    for(int width:{800,960,1060}) for(int height:{640,664}) {
+        const auto resized=qc::layout(true,width,height);
+        const int capacity=qc::maxSlots(true,resized.queue);
+        const auto full=qc::cards(true,resized.queue,capacity+3,0);
+        const auto sparse=qc::cards(true,resized.queue,3,0);
+        const auto first=full.card(0),again=sparse.card(0);
+        check(capacity==uilayout::capacity(resized.queue.width,39,1) &&
+              capacity==(width==800?15:width==960?19:21),"forecast capacity follows arranged width");
+        check(first.x==again.x && first.y==again.y && first.width==again.width &&
+              first.height==again.height,"14-to-3 or arbitrary population changes no slot geometry");
+        const std::array regions{resized.surrender,resized.retreat,resized.options,resized.autoCombat,
+             resized.cast,resized.wait,resized.defend,resized.queue,resized.log};
+        for(std::size_t i=0;i<regions.size();++i){
+            check(inside(regions[i],resized.bar),"resized child fits inside frame");
+            for(std::size_t j=i+1;j<regions.size();++j)
+                check(!overlap(regions[i],regions[j]),"no overlap after resize");
+        }
+        for(int i=0;i<full.count;++i){
+            const auto r=full.card(i);
+            check(inside(r,resized.queue) && qc::slotAt(full,r.x,r.y)==i &&
+                  qc::slotAt(full,r.x+r.width-1,r.y+r.height-1)==i &&
+                  qc::slotAt(full,r.x+r.width,r.y)==-1,"paint/hit use the same arranged card");
+        }
+    }
+    // An added component needs no screen-coordinate arithmetic: the same
+    // generic row is reused in two different parent and content rectangles.
+    constexpr auto component=[](Rect frame) {
+        return arrange(inset(frame,{3,4,5,6}),Axis::Row,
+            std::array{intrinsic(17),fill(10),fixed(24)},2);
+    };
+    const auto a=component({10,20,120,30}),b=component({30,40,200,50});
+    check(a[0].x==13 && a[0].y==24 && a[0].width==17 &&
+          b[0].x==33 && b[0].y==44 && b[0].width==17 &&
+          b[1].width-a[1].width==80 && b[2].width==24,"intrinsic+flex reusable row");
+    const auto tiny=component({10,20,21,30});
+    check(tiny[0].width<=13 && tiny[1].width==0 && tiny[2].width==0,
+          "overflow clips at content bounds without overlap");
+    std::puts("Composed layout: V13 geometry unchanged; 800/960/1060 widths, 640/664 heights, reuse, clipping and hit parity passed");
+}
 void streamingHorizon()
 {
     std::vector<Unit> live{basic(0,0,9),basic(1,0,7),basic(1,1,5),basic(1,2,5),basic(0,1,4)};
@@ -269,5 +318,5 @@ void nextRoundProjection()
 
 int main()
 {
-    priorityParity(); queues(); cardGeometry(); nextRoundProjection(); streamingHorizon();
+    priorityParity(); queues(); cardGeometry(); composedLayout(); nextRoundProjection(); streamingHorizon();
 }

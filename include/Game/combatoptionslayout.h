@@ -52,8 +52,25 @@ constexpr Rect queueCheck = leftCheck(3);
 constexpr Rect queueLabel = leftLabel(3);
 constexpr Rect graphics = {263,351,221,28};
 constexpr i32 actionCount = 4;
-constexpr Rect action(i32 index) { return {39+111*index,441,100,48}; }
-constexpr Rect reset = {action(3).x,384,100,48};
+constexpr uilayout::Insets frameContentInsets{39,16,40,23};
+struct Footer {
+    std::array<Rect,actionCount> actions;
+    Rect reset;
+};
+constexpr Footer footer(Rect frame) {
+    using namespace uilayout;
+    constexpr i32 buttonWidth=100,buttonHeight=48, horizontalGap=11,verticalGap=9;
+    const auto content=inset(frame,frameContentInsets);
+    const auto block=anchor(content,actionCount*buttonWidth+(actionCount-1)*horizontalGap,
+                            2*buttonHeight+verticalGap,Align::Center,Align::End);
+    const auto rows=arrange(block,Axis::Column,std::array{fixed(buttonHeight),fixed(buttonHeight)},verticalGap);
+    return {arrange(rows[1],Axis::Row,
+                    std::array{fixed(buttonWidth),fixed(buttonWidth),fixed(buttonWidth),fixed(buttonWidth)},horizontalGap),
+            anchor(rows[0],buttonWidth,buttonHeight,Align::End,Align::Start)};
+}
+constexpr auto defaultFooter=footer({0,0,width,height});
+constexpr Rect action(i32 index) { return defaultFooter.actions[index]; }
+constexpr Rect reset=defaultFooter.reset;
 
 // Stock translated DEFs retain their native pixels. Allow a few pixels
 // of locale-specific difference while keeping all neighboring slots clear.

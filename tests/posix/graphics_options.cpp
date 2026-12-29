@@ -102,6 +102,22 @@ void combatLayout()
             check(!overlap(envelope,other),"localized action envelope clear of every other control");
         }
     }
+    // Footer is bottom-anchored, never a literal y coordinate. Its native
+    // row is reusable without moving the individual buttons.
+    check(c::action(0).x==39 && c::action(0).y==441 && c::reset.x==372 && c::reset.y==384,
+          "V13 approved footer coordinates preserved");
+    for (auto frame:{Rect{0,0,512,512},Rect{31,47,576,640}}) {
+        const auto footer=c::footer(frame);
+        const auto content=uilayout::inset(frame,c::frameContentInsets);
+        for(int i=0;i<c::actionCount;++i) {
+            const auto r=footer.actions[i];
+            check(inside(r,content) && r.width==100 && r.height==48 &&
+                  content.y+content.height==r.y+r.height,"native button and footer bottom inset retained");
+            if(i) check(r.x-footer.actions[i-1].x-footer.actions[i-1].width==11,"same consistent gap in another frame");
+        }
+        check(footer.reset.x==footer.actions[3].x && footer.reset.y+footer.reset.height+9==footer.actions[3].y,
+              "reset anchored above rightmost action");
+    }
     for(int canvas:{800,960,1060}) for(int height:{600,640}) {
         const int margin=(canvas-800)/2;
         const Rect physical{c::x+margin,c::y,c::width,c::height};

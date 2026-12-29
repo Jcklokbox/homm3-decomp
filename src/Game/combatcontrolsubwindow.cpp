@@ -61,12 +61,14 @@ public:
 // button path; neither the visual nor the hitbox can invade another slot.
 void placeNativeControl(button* item,queuecard::Rect r)
 {
-    item->width=std::min(r.width,item->GetRealWidth());
-    item->height=std::min(r.height,item->GetRealHeight());
+    const auto actual=uilayout::anchor(r,item->GetRealWidth(),item->GetRealHeight(),
+        uilayout::Align::Center,uilayout::Align::Center);
+    item->width=actual.width;
+    item->height=actual.height;
     if (item->width!=item->GetRealWidth() || item->height!=item->GetRealHeight())
         item->SetFittedSkin(3,3);
-    item->x=r.x+(r.width-item->width)/2;
-    item->y=r.y-COMBAT_AREA_HEIGHT+(r.height-item->height)/2;
+    item->x=actual.x;
+    item->y=actual.y-COMBAT_AREA_HEIGHT;
 }
 
 button* combatButton(queuecard::Rect r,i32 id,const char* def,bool extended,
@@ -90,7 +92,7 @@ type_combat_sub_window::type_combat_sub_window(
     m_rolloverWidget = NULL;
     Widgets.reserve(10);
 
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     bitmapBorder* background = bar.extended ? static_cast<bitmapBorder*>(new TExtendedCombatBar(bar.bar.height))
         : new bitmapBorder(0,0,SCREEN_WIDTH,bar.bar.height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
                            background_sprite_name,widget::BITMAP_BORDER);
@@ -231,7 +233,9 @@ class TCombatQueueWidget : public bitmapBorder {
     i32 page = 0;
     bool showCards=false;
 
-    queuecard::Cards Cards() const { return queuecard::cards(extended,static_cast<i32>(entries.size()),page); }
+    queuecard::Rect Region() const { return {x,y,width,height}; }
+    i32 Capacity() const { return queuecard::maxSlots(extended,Region()); }
+    queuecard::Cards Cards() const { return queuecard::cards(extended,Region(),static_cast<i32>(entries.size()),page); }
     queuecard::Rect absolute(queuecard::Rect rect) const {
         rect.x+=parentWindow->x; rect.y+=parentWindow->y;
         return rect;
@@ -286,9 +290,8 @@ class TCombatQueueWidget : public bitmapBorder {
         return true;
     }
 public:
-    explicit TCombatQueueWidget(bool tall)
-        : bitmapBorder(queuecard::layout(tall).queue.x,queuecard::layout(tall).queue.y-COMBAT_AREA_HEIGHT,
-                       queuecard::layout(tall).queue.width,queuecard::layout(tall).queue.height,
+    explicit TCombatQueueWidget(bool tall,queuecard::Rect slot)
+        : bitmapBorder(slot.x,slot.y-COMBAT_AREA_HEIGHT,slot.width,slot.height,
                        TCombatWindow::COMBAT_QUEUE_ID,"cRollovr.pcx",widget::BITMAP_BORDER),
           extended(tall),portraits(ResourceManager::GetSprite(tall?"twcrport.def":"cprsmall.def")),
           flags(ResourceManager::GetSprite("itgflags.def")),cardSkin(ResourceManager::GetSprite("OvButn3.def")),
@@ -311,7 +314,7 @@ public:
         };
         const auto current=gpCombatManager->BuildTurnQueue();
         for (const army* stack:current) append(stack,0);
-        const auto rounds=gpCombatManager->BuildFollowingRounds(current,queuecard::maxSlots(extended));
+        const auto rounds=gpCombatManager->BuildFollowingRounds(current,Capacity());
         i32 offset=0;
         for (const auto& round:rounds) {
             next.push_back({nullptr,0,0,-1,gpCombatManager->BattleQueueNextRoundNumber()+offset,0,0,false});
@@ -321,15 +324,15 @@ public:
         if (next==entries) return false;
         if (next.empty() || entries.empty() || next.front().stack!=entries.front().stack) page=0;
         entries=std::move(next);
-        page=queuecard::pageStart(extended,page,static_cast<i32>(entries.size()));
+        page=queuecard::pageStart(extended,Region(),page,static_cast<i32>(entries.size()));
         return true;
     }
     bool Empty() const { return entries.empty(); }
     void SetVisibleCards(bool show) { showCards=show; }
     bool Previous() const { return page>0; }
-    bool Next() const { return page+queuecard::maxSlots(extended)<static_cast<i32>(entries.size()); }
+    bool Next() const { return page+Capacity()<static_cast<i32>(entries.size()); }
     bool Scroll(i32 delta) {
-        const i32 next=queuecard::pageStart(extended,page+delta*queuecard::maxSlots(extended),static_cast<i32>(entries.size()));
+        const i32 next=queuecard::pageStart(extended,Region(),page+delta*Capacity(),static_cast<i32>(entries.size()));
         if (next==page) return false;
         page=next; return true;
     }
@@ -414,7 +417,7 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
 {
     std::vector<widget*> new_widgets;
 
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     m_extended=bar.extended;
     m_rolloverWidget = new bitmapBackedTextWidget(bar.log.x,bar.log.y-COMBAT_AREA_HEIGHT,bar.log.width,bar.log.height,"",
         "smalfont.fnt", "cRollovr.pcx", font::PRIMARY,
@@ -425,7 +428,7 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].RightClick, true);
     if (bar.extended) m_rolloverWidget->SetFittedBackground(3,3);
     new_widgets.push_back(m_rolloverWidget);
-    m_queueWidget = new TCombatQueueWidget(bar.extended);
+    m_queueWidget = new TCombatQueueWidget(bar.extended,bar.queue);
     new_widgets.push_back(m_queueWidget);
 
     if (!bar.extended) {
@@ -522,7 +525,7 @@ void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool upda
     if (m_logScrollUpButton) m_logScrollUpButton->Draw();
     if (m_logScrollDownButton) m_logScrollDownButton->Draw();
 
-    const auto bar=queuecard::layout(m_extended);
+    const auto bar=queuecard::layout(m_extended,ParentWindow->width,ParentWindow->height);
     const i32 left=std::min(bar.queue.x,bar.log.x),right=m_extended?bar.queue.x+bar.queue.width:bar.logUp.x+bar.logUp.width;
     gpWindowManager->UpdateScreen(left+ParentWindow->x,bar.bar.y+ParentWindow->y,right-left,bar.bar.height);
     m_queueDirty=false;
@@ -559,7 +562,7 @@ TCombatPlacementSubWindow::TCombatPlacementSubWindow(heroWindow* parent)
     std::vector<widget*> new_widgets;
 
     // Ending placement uses the same number as DIALOG_RETURN_OK.
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     widget* new_widget = combatButton(bar.placementNext,TCombatWindow::COMBAT_PLACEMENT_NEXT_ID,"ICM011.def",bar.extended,
         button::eButtonNormal,button::eButtonSelected,KEYCODE_SPACE);
     new_widget->set_help_text(

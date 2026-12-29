@@ -159,7 +159,7 @@ TCombatWindow::TCombatWindow(bool do_placement)
         75, 100, 520, 440, NULL,
         "medfont.fnt",
         font::CHAT, COMBAT_CHAT_TEXT_ID, font::BOTTOM_JUSTIFIED);
-    const auto bar=queuecard::layout(height>SCREEN_HEIGHT);
+    const auto bar=queuecard::layout(height>SCREEN_HEIGHT,width,height);
     m_chatEdit = new CCombatChatEdit(
         bar.log.x,bar.log.y,bar.log.width,bar.log.height,CHAT_LINE_LIMIT,
         "",
@@ -317,13 +317,16 @@ bool TCombatWindow::WheelAt(i32 px,i32 py,i32 steps) {
         || w->IsAsleep() || w->height<=SCREEN_HEIGHT || !gpCombatManager
         || gpCombatManager->InPlacementPhase || gpCombatManager->bBattleOver
         || w->m_queueTargeting || (w->m_chatEdit && w->m_chatEdit->focus)) return false;
-    const auto layout=queuecard::layout(true);
     px-=w->x; py-=w->y;
-    if (w->QueueEnabled() && layout.queue.contains(px,py)) {
+    const auto contains=[&](i32 id) {
+        const auto* element=w->GetWidget(id);
+        return element && uilayout::Rect{element->x,element->y,element->width,element->height}.contains(px,py);
+    };
+    if (w->QueueEnabled() && contains(COMBAT_QUEUE_ID)) {
         if (steps) w->m_controlSubWindow->PageQueue(steps>0?-1:1);
         return true;
     }
-    if (!layout.log.contains(px,py)) return false;
+    if (!contains(COMBAT_ROLLOVER_ID)) return false;
     if (steps) w->scroll_rollover(steps>0?-1:1);
     return true;
 }
