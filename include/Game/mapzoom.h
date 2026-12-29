@@ -72,7 +72,7 @@ struct Area {
 
     Area(i32 output, i32 percent) : first(output * 100 / percent),
         last(((output + 1) * 100 - 1) / percent),
-        firstWeight((first + 1) * percent - output * 100),
+        firstWeight(std::min(100, (first + 1) * percent - output * 100)),
         lastWeight((output + 1) * 100 - last * percent) {}
 
     i32 weight(i32 sample, i32 percent) const
@@ -81,29 +81,61 @@ struct Area {
     }
 };
 
-// Center-aligned bilinear interpolation with a smoothstep phase. The curve
-// is flatter near pixel centers, retaining local contrast while still
-// blending hard steps. A 64-step weight grid keeps RGB565 sums exact.
-struct Linear {
+// Exact overlap of one destination-pixel footprint with native square pixels.
+// The supported 75%, 125% and 150% phases need no more than two native
+// pixels on either axis. At 100% or higher this also holds for arbitrary
+// positive zoom levels. Unlike center-based interpolation, a footprint
+// wholly inside one native pixel preserves that exact palette color.
+template<i32 Weight>
+struct Coverage {
     i32 first;
     i32 last;
     i32 lastWeight;
+    static constexpr i32 weight = Weight;
+    static constexpr i32 unit = 100 / Weight;
+    static_assert(100 % Weight == 0, "coverage weights must divide the pixel footprint");
 
-    static constexpr i32 weight = 64;
-
-    Linear(i32 output, i32 percent, i32 sourceExtent)
-    {
-        const i32 denominator = 2 * percent;
-        const i32 center = (2 * output + 1) * 100 - percent;
-        const i32 base = floorDiv(center, denominator);
-        const i64 t = center - base * denominator;
-        const i64 d = denominator;
-        const i64 scale = d * d * d;
-        first = std::clamp(base, 0, sourceExtent - 1);
-        last = std::clamp(base + 1, 0, sourceExtent - 1);
-        lastWeight = static_cast<i32>((weight * t * t * (3 * d - 2 * t) + scale / 2) / scale);
-    }
+    Coverage(i32 output, i32 percent)
+        : first(output * 100 / percent),
+          last(((output + 1) * 100 - 1) / percent),
+          lastWeight(first == last ? 0 : ((output + 1) * 100 - last * percent) / unit) {}
 };
+
+template<i32 W, class SourceRow, class DestinationRow>
+inline void blitCoverage(const View& view, i32 width, i32 height,
+                         SourceRow sourceRow, DestinationRow destinationRow)
+{
+    std::vector<Coverage<W>> columns;
+    columns.reserve(width);
+    for (i32 x = 0; x < width; ++x)
+        columns.emplace_back(x, view.percent);
+    for (i32 y = 0; y < height; ++y) {
+        const Coverage<W> rows(y, view.percent);
+        const u16* first = sourceRow(rows.first);
+        const u16* last = sourceRow(rows.last);
+        u16* dst = destinationRow(y);
+        const i32 wy = rows.lastWeight;
+        for (i32 x = 0; x < width; ++x) {
+            const Coverage<W>& cols = columns[x];
+            const i32 wx = cols.lastWeight;
+            if (wx == 0 && wy == 0) {
+                dst[x] = first[cols.first];
+            } else if (wy == 0) {
+                dst[x] = pixel<W>(lanes(first[cols.first]) * (W - wx)
+                                + lanes(first[cols.last]) * wx);
+            } else if (wx == 0) {
+                dst[x] = pixel<W>(lanes(first[cols.first]) * (W - wy)
+                                + lanes(last[cols.first]) * wy);
+            } else {
+                const u64 top = lanes(first[cols.first]) * (W - wx)
+                              + lanes(first[cols.last]) * wx;
+                const u64 bottom = lanes(last[cols.first]) * (W - wx)
+                                 + lanes(last[cols.last]) * wx;
+                dst[x] = pixel<W * W>(top * (W - wy) + bottom * wy);
+            }
+        }
+    }
+}
 
 } // namespace detail
 
@@ -111,7 +143,9 @@ struct Linear {
 // keeps row pitch and the virtual screen margins in the bitmap's own code,
 // and leaves the HUD and any padding outside the viewport untouched.
 // 100% is a bit-for-bit copy in both modes. The quality mode averages the
-// RGB565 footprint when shrinking and uses sharp bilinear when expanding.
+// RGB565 footprint on both sides of 100%. Unlike bilinear expansion this
+// only mixes pixels when the destination footprint crosses a native edge;
+// integral enlargement is exactly the original pixel art.
 template<class SourceRow, class DestinationRow>
 inline void blit(const View& view, i32 width, i32 height,
                  SourceRow sourceRow, DestinationRow destinationRow,
@@ -141,7 +175,19 @@ inline void blit(const View& view, i32 width, i32 height,
                      + detail::lanes(bottom[sx + 1]));
             }
         }
-    } else if (view.percent < 100) {
+    } else if (view.percent == 200) {
+        // Integral enlargement has no partial-pixel coverage at all. Keep
+        // every native RGB565 color unchanged; the presentation filter can
+        // then operate on the sharp picture, not preblurred interpolants.
+        for (i32 y = 0; y < height; ++y) {
+            const u16* src = sourceRow(y / 2);
+            u16* dst = destinationRow(y);
+            for (i32 x = 0; x + 1 < width; x += 2)
+                dst[x] = dst[x + 1] = src[x / 2];
+            if (width & 1)
+                dst[width - 1] = src[(width - 1) / 2];
+        }
+    } else if (view.percent < 100 && view.percent != 75) {
         std::vector<detail::Area> columns;
         columns.reserve(width);
         for (i32 x = 0; x < width; ++x)
@@ -168,28 +214,13 @@ inline void blit(const View& view, i32 width, i32 height,
                 dst[x] = detail::pixel<10000>(total);
             }
         }
+    } else if (view.percent % 25 == 0) {
+        // All supported fractional zoom steps have exact quarter-pixel
+        // coverage fractions, so bit shifts replace channel divisions.
+        detail::blitCoverage<4>(view, width, height, sourceRow, destinationRow);
     } else {
-        std::vector<detail::Linear> columns;
-        columns.reserve(width);
-        for (i32 x = 0; x < width; ++x)
-            columns.emplace_back(x, view.percent, view.width);
-        for (i32 y = 0; y < height; ++y) {
-            const detail::Linear rows(y, view.percent, view.height);
-            const u16* first = sourceRow(rows.first);
-            const u16* last = sourceRow(rows.last);
-            u16* dst = destinationRow(y);
-            for (i32 x = 0; x < width; ++x) {
-                const detail::Linear& cols = columns[x];
-                const i32 wx = cols.lastWeight;
-                const i32 wy = rows.lastWeight;
-                constexpr i32 W = detail::Linear::weight;
-                const u64 top = detail::lanes(first[cols.first]) * (W - wx)
-                              + detail::lanes(first[cols.last]) * wx;
-                const u64 bottom = detail::lanes(last[cols.first]) * (W - wx)
-                                 + detail::lanes(last[cols.last]) * wx;
-                dst[x] = detail::pixel<W * W>(top * (W - wy) + bottom * wy);
-            }
-        }
+        // Keep exact general coverage for any future enlargement steps.
+        detail::blitCoverage<100>(view, width, height, sourceRow, destinationRow);
     }
 }
 

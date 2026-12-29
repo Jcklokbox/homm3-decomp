@@ -12,6 +12,7 @@
 #include "kb.h"
 #include "kbwin.h"
 #include "message.h"
+#include "mapscroll.h"
 #include "mousemgr.h"
 #include "redrawcheck.h"
 #include "remote.h"
@@ -404,7 +405,8 @@ bool heroWindowManager::IsTopWindow(const heroWindow* window) const
 void heroWindowManager::FitScreen()
 {
     // A click that still waits was meant for the screen as it is.
-    if (!platform::windowMarginWaits() || gpInputManager->iHead != gpInputManager->iTail || status != STATUS_ACTIVE || !screenBitmap
+    if (!platform::windowMarginWaits() || MapDragOwnsCamera()
+        || gpInputManager->iHead != gpInputManager->iTail || status != STATUS_ACTIVE || !screenBitmap
         || isWaitingForFadeIn || VideoPlaying())
         return;
     bool mapInStack;
@@ -735,7 +737,8 @@ void heroWindowManager::DoQuickView(heroWindow* window)
                     PollSound();
                     Process1WindowsMessage();
                     msg = gpInputManager->GetEvent();
-                    done = msg.id == MESSAGE_RIGHT_BUTTON_UP
+                    done = MapDragQuickViewEvent(msg)
+                        || msg.id == MESSAGE_RIGHT_BUTTON_UP
                         || msg.id == MESSAGE_LEFT_BUTTON_DOWN
                         || msg.id == MESSAGE_LEFT_BUTTON_UP;
                     if (gbRemoteOn && pDPlay) {
@@ -748,7 +751,9 @@ void heroWindowManager::DoQuickView(heroWindow* window)
                         }
                     }
                 } while (!done);
+                FinishMapDragQuickView();
             } catch (...) {
+                FinishMapDragQuickView();
                 if (window)
                     RemoveWindow(window);
                 throw;

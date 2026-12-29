@@ -12,6 +12,7 @@
 #include "kb.h"
 #include "misc.h"
 #include "mousemgr.h"
+#include "mapscroll.h"
 #include "smackmgr.h"
 #include "soundmgr.h"
 #include "wingraph.h"
@@ -109,6 +110,7 @@ static void AppEvent(const platform::InputEvent& event)
             break;
         case platform::inputFocusLost:
             gbForegroundApp = false;
+            CancelMapDrag();
             if (gpSoundManager->MusicPlaying() || gpSoundManager->MP3Playing)
                 g_musicWasPlaying = true;
             gpSoundManager->PauseSamples();

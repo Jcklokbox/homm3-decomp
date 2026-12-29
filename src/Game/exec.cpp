@@ -9,6 +9,7 @@
 #include "kb.h"
 #include "kbwin.h"
 #include "mousemgr.h"
+#include "mapscroll.h"
 #include "soundmgr.h"
 #include "terrain.h"
 #include "window.h"
@@ -230,6 +231,8 @@ void executive::MainLoop()
         CarryOutScroll();
         if (!TellMenuPointer(gpWindowManager->GetTopWindow(), told, execMessage))
             execMessage = gpInputManager->GetEvent();
+        if (RouteMapDrag(execMessage))
+            continue;
         dispatch = 1;
         currentManager = headManager;
         if (!currentManager)

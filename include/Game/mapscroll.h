@@ -5,6 +5,7 @@
 
 class heroWindow;
 struct tilePoint;
+struct message;
 
 // How the adventure map and the world view scroll. As in Complete they jump by
 // squares. In builds with HOMM3_SMOOTH_MAP they go by the pixel at the same
@@ -31,6 +32,15 @@ bool ScrollMapWindow(heroWindow& window, i32 columns, i32 rows);
 bool ScrollMapAtEdge(const tilePoint& direction, i32 squares);
 // A key was pressed or repeats: one step more.
 void ScrollMapByKey(const tilePoint& direction, i32 squares);
+
+// Route a physical right-button gesture before window widgets can open their
+// blocking quick-view popup. Returns true if this event is consumed.
+bool RouteMapDrag(message& msg);
+bool MapDragOwnsCamera();
+void CancelMapDrag();
+// Only a delayed map RMB press arms this quick-view handoff.
+bool MapDragQuickViewEvent(const message& msg);
+void FinishMapDragQuickView();
 
 // Moves the map that is shown on. For every loop that takes messages. While
 // held is true a hand scrolls, and the map neither moves by itself nor

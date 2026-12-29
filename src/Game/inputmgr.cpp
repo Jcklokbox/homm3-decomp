@@ -9,6 +9,7 @@
 #include "remote.h"
 #include "kbwin.h"
 #include "message.h"
+#include "mapscroll.h"
 #include "mousemgr.h"
 #include "soundmgr.h"
 #include "terrain.h"
@@ -138,6 +139,7 @@ i32 inputManager::Main(message& msg)
 void inputManager::Flush()
 {
     Process1WindowsMessage();
+    CancelMapDrag();
     iTail = 0;
     iHead = 0;
 }
@@ -162,6 +164,13 @@ message inputManager::GetEvent()
             AsciiConvert(localEvent);
     }
     return localEvent;
+}
+
+void inputManager::ReturnEvent(const message& msg)
+{
+    // The caller has just popped this event; no intervening queue writes.
+    iHead = (iHead + MAX_NUM_MESSAGES - 1) % MAX_NUM_MESSAGES;
+    iBuffer[iHead] = msg;
 }
 
 // Peek returns a copy without advancing the head.

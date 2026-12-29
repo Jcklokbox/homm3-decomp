@@ -130,6 +130,8 @@ public:
     void Flush();
     message GetEvent();
     message PeekEvent();
+    // Return the just-consumed event to the queue, ahead of later input.
+    void ReturnEvent(const message& msg);
     void SetMouseCoords(i32 x, i32 y);
     i32 GetCurrQuals();
     void SetKeyCodeType(i32 newType);

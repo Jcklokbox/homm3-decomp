@@ -524,6 +524,14 @@ void CarryOutScroll()
 {
     g_asked = GameTime::Get();
     heroWindow* top = topWindow();
+    if (MapDragOwnsCamera()) {
+        // A right-button hand owns the camera, not a simultaneous stick or
+        // touch report. Do not defer that report until the drag releases.
+        g_scroll = Scroll();
+        g_zoom = Scroll();
+        MoveMapsOn(top, true);
+        return;
+    }
     if (g_zoom.rows)
         carryOutZoom(top);
     const bool waits = g_scroll.columns || g_scroll.rows;
@@ -545,7 +553,7 @@ void CarryOutScroll()
 
 bool ScrollsByStick()
 {
-    return g_held;
+    return g_held || MapDragOwnsCamera();
 }
 
 i32 PointerPeriod()

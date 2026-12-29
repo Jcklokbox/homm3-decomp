@@ -5,11 +5,13 @@
 //     stick, fingers -----------------------^
 #include "mapscroll.h"
 #include "mapmotion.h"
+#include "mapdrag.h"
 #include "Platform/Window.h"
 
 #include "advmgr.h"
 #include "adventuremapwindow.h"
 #include "findpath.h"
+#include "global.h"
 #include "inputmgr.h"
 #include "message.h"
 #include "mousemgr.h"
@@ -17,6 +19,7 @@
 #include "remote.h"
 #include "viewwrld.h"
 #include "window.h"
+#include "winmgr.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -40,6 +43,20 @@ i32 g_handRemainderY = 0;
 // A zoom deliberately pins a world pixel under the pointer, even when normal
 // scrolling settles at the nearest tile. The next actual scroll releases it.
 bool g_mapZoomAnchor = false;
+mapdrag::MapDragGesture g_mouseDrag;
+message g_mousePress;
+const heroWindow* g_mouseWindow = nullptr;
+i32 g_mouseRemainderX = 0;
+i32 g_mouseRemainderY = 0;
+bool g_mousePopup = false;
+bool g_mousePressDispatched = false;
+bool g_mousePressSent = false;
+
+bool dragAllowed(i32 x, i32 y)
+{
+    return bShowIt && !gbInViewWorld && !gbDrawingPuzzle && !gbAllBlack
+        && gpWindowManager && gpWindowManager->CanZoomAdventureMapAt(x, y);
+}
 
 type_point pointedSquare()
 {
@@ -315,6 +332,172 @@ void HoldMapZoomAnchor()
     g_handFramePhase = g_handRemainderX = g_handRemainderY = 0;
     g_handFramePeriod = 0;
     g_mapZoomAnchor = true;
+}
+
+bool MapDragOwnsCamera()
+{
+    return g_mouseDrag.pending() || g_mouseDrag.dragging();
+}
+
+void CancelMapDrag()
+{
+    if (MapDragOwnsCamera())
+        g_mouseDrag.suppress();
+    g_mouseWindow = nullptr;
+    g_mouseRemainderX = g_mouseRemainderY = 0;
+}
+
+bool MapDragQuickViewEvent(const message& msg)
+{
+    if (!g_mousePopup)
+        return false;
+    if (!MapDragOwnsCamera())
+        return true; // focus loss or another cancellation
+    if (msg.id == MESSAGE_RIGHT_BUTTON_UP) {
+        g_mouseDrag.reset();
+        g_mouseWindow = nullptr;
+        g_mousePopup = false;
+        return true;
+    }
+    if (msg.id == MESSAGE_MOUSE_MOVE) {
+        auto probe = g_mouseDrag;
+        i32 dx, dy;
+        if (probe.move(msg.mouseX, msg.mouseY, dx, dy)) {
+            // Do not scroll while the map is asleep under QuickView. Return
+            // the raw move to the executive after the popup has unwound.
+            gpInputManager->ReturnEvent(msg);
+            g_mousePopup = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+void FinishMapDragQuickView()
+{
+    if (g_mousePopup) {
+        g_mousePopup = false;
+        CancelMapDrag();
+    }
+}
+
+bool RouteMapDrag(message& msg)
+{
+    if (!ScrollsByPixel())
+        return false;
+
+    // A delayed press may have hit an invalid tile and opened no popup.
+    // Keep the hand pending, but never dispatch that press a second time.
+    g_mousePopup = false;
+    if (g_mousePressDispatched) {
+        g_mousePressDispatched = false;
+        // The native popup hides the pointer and consumes its movement;
+        // restore its hover tile before the next real action is handled.
+        if (dragAllowed(g_mousePress.mouseX, g_mousePress.mouseY))
+            gpAdvManager->ForceNewHover();
+    }
+    // Retain ownership from the initial press, even outside the viewport;
+    // relinquish it if another window takes over or the player loses control.
+    const bool context = g_mouseWindow && gpWindowManager
+        && gpWindowManager->GetTopWindow() == g_mouseWindow
+        && dragAllowed(g_mousePress.mouseX, g_mousePress.mouseY);
+    if (MapDragOwnsCamera() && !context)
+        CancelMapDrag();
+
+    if (g_mouseDrag.suppressed()) {
+        if (msg.id == MESSAGE_RIGHT_BUTTON_UP) {
+            g_mouseDrag.reset();
+            return true;
+        }
+        if (msg.id != MESSAGE_RIGHT_BUTTON_DOWN)
+            return false;
+        // A release could have occurred outside the window.
+        g_mouseDrag.reset();
+    }
+
+    if (!MapDragOwnsCamera()) {
+        if (msg.id != MESSAGE_RIGHT_BUTTON_DOWN || !dragAllowed(msg.mouseX, msg.mouseY))
+            return false;
+        g_mousePress = msg;
+        g_mouseWindow = gpWindowManager->GetTopWindow();
+        g_mouseDrag.begin(msg.mouseX, msg.mouseY, GameTime::Get());
+        g_mousePressSent = false;
+        g_mouseRemainderX = g_mouseRemainderY = 0;
+        HoldMapZoomAnchor();
+        return true;
+    }
+
+    if (msg.id == MESSAGE_MOUSE_MOVE || msg.id == MESSAGE_RIGHT_BUTTON_UP) {
+        i32 dx = 0, dy = 0;
+        if (g_mouseDrag.move(msg.mouseX, msg.mouseY, dx, dy)) {
+            // SDL often reports several motions in one pump. Draw once per
+            // same-direction run; keep reversals separate so movement away
+            // from a clamped map boundary still takes effect immediately.
+            if (msg.id == MESSAGE_MOUSE_MOVE) {
+                for (;;) {
+                    const message next = gpInputManager->PeekEvent();
+                    if (next.id != MESSAGE_MOUSE_MOVE)
+                        break;
+                    auto probe = g_mouseDrag;
+                    i32 moreX, moreY;
+                    probe.move(next.mouseX, next.mouseY, moreX, moreY);
+                    if (static_cast<i64>(dx) * moreX < 0 || static_cast<i64>(dy) * moreY < 0)
+                        break;
+                    gpInputManager->GetEvent();
+                    g_mouseDrag = probe;
+                    dx += moreX;
+                    dy += moreY;
+                }
+            }
+            const i32 zoom = gpAdvManager->MapZoomPercent();
+            dx = mapmotion::apparentToNative(dx, zoom, g_mouseRemainderX);
+            dy = mapmotion::apparentToNative(dy, zoom, g_mouseRemainderY);
+            if (dx || dy) {
+                moveMap(dx, dy);
+                HoldMapZoomAnchor();
+            }
+            if (msg.id == MESSAGE_RIGHT_BUTTON_UP) {
+                g_mouseDrag.reset();
+                g_mouseWindow = nullptr;
+                gpAdvManager->ForceNewHover();
+            }
+            return true;
+        }
+        if (msg.id == MESSAGE_MOUSE_MOVE)
+            return true;
+        if (g_mousePressSent) {
+            g_mouseDrag.reset();
+            g_mouseWindow = nullptr;
+            gpAdvManager->ForceNewHover();
+            return true;
+        }
+        // A short RMB click retains its original down/up pair. QuickView's
+        // nested loop receives the release that was already queued by SDL.
+        gpInputManager->ReturnEvent(msg);
+    } else if (msg.id == MESSAGE_NONE) {
+        if (g_mousePressSent || !g_mouseDrag.due(GameTime::Get()))
+            return false;
+        g_mousePopup = true;
+    } else if (msg.id == MESSAGE_MOUSE_WHEEL) {
+        // Avoid changing the transform in the middle of a held gesture.
+        return true;
+    } else {
+        CancelMapDrag();
+        gpAdvManager->ForceNewHover();
+        return false;
+    }
+
+    // Existing border/widget dispatch and quick view, with the press tile,
+    // never the location where a slight pointer tremor ended.
+    msg = g_mousePress;
+    if (!g_mousePopup) {
+        g_mouseDrag.reset();
+        g_mouseWindow = nullptr;
+    }
+    g_mousePressDispatched = true;
+    g_mousePressSent = true;
+    gpAdvManager->ProcessHover(msg.mouseX, msg.mouseY);
+    return false;
 }
 
 i32 MapScrollStep(i32 square)

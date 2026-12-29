@@ -252,6 +252,9 @@ void checkReplayFormat()
         "+1 right-up 1 2\n"
         "+0 screen 1064\n"
         "+1 move 725r 305\n"
+        "+1 right-down 725r 305\n"
+        "+25 move 700r 315\n"
+        "+5 right-up 700r 315\n"
         "+1 focus-lost\n"
         "+1 focus-gained\n"
         "+1 minimize\n"
@@ -273,7 +276,7 @@ void checkReplayFormat()
     std::vector<platform::ReplayAction> actions;
     std::string error;
     check(platform::parseReplay(script, actions, error), "the replay parses: " + error);
-    check(actions.size() == 30, "thirty actions");
+    check(actions.size() == 33, "thirty-three actions including timed RMB drag");
     std::string written;
     for (const platform::ReplayAction& action : actions)
         written += platform::formatAction(action) + "\n";

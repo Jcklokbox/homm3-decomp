@@ -65,6 +65,7 @@ void drawPicture()
 }
 
 // What reached the game: "m" a move, "L" and "l" the left button down and up,
+// "R" and "r" are right-button events with coordinates;
 // "K" and "k" a key down and up with its number.
 std::string g_got;
 
@@ -84,6 +85,9 @@ std::string pump()
             g_got += "L ";
         else if (event.kind == platform::inputLeftUp)
             g_got += "l ";
+        else if (event.kind == platform::inputRightDown || event.kind == platform::inputRightUp)
+            g_got += std::string(event.kind == platform::inputRightDown ? "R" : "r")
+                + std::to_string(event.x) + "," + std::to_string(event.y) + ' ';
         else if (event.kind == platform::inputKeyDown)
             g_got += "K" + key;
         else if (event.kind == platform::inputKeyUp)
@@ -168,6 +172,18 @@ std::string moveMouse(float x, float y)
     event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.x = x;
     event.motion.y = y;
+    SDL_PushEvent(&event);
+    return pump();
+}
+
+std::string rightMouse(float x,float y,bool down)
+{
+    SDL_Event event={};
+    event.type=down?SDL_EVENT_MOUSE_BUTTON_DOWN:SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.button=SDL_BUTTON_RIGHT;
+    event.button.down=down;
+    event.button.x=x;
+    event.button.y=y;
     SDL_PushEvent(&event);
     return pump();
 }
@@ -461,6 +477,18 @@ i32 main(i32 argc, char** argv)
                "w400,300,-2 ", "a flipped wheel reverses its steps");
         expect(wheelMouse(400, 300, 1, 0, SDL_MOUSEWHEEL_NORMAL),
                "", "horizontal wheel motion is not a zoom");
+        // Raw SDL input must preserve the exact RMB down/motion/up sequence
+        // for the adventure-map gesture router. In particular, an up at a
+        // changed coordinate must retain that final motion rather than click
+        // the old start. This is platform-level, not an in-game popup test.
+        moveMouse(400,300);
+        expect(rightMouse(400,300,true),"R400,300 ","RMB down coordinates");
+        expect(moveMouse(402,301),"m ","subthreshold right-button movement");
+        expect(moveMouse(450,340),"m ","RMB drag movement");
+        expect(rightMouse(453,342,false),"m r453,342 ","RMB up retains final displacement");
+        moveMouse(400,300);
+        expect(rightMouse(400,300,true),"R400,300 ","short RMB down");
+        expect(rightMouse(400,300,false),"r400,300 ","short RMB up remains original click pair");
         if (g_wrong)
             return 1;
     }

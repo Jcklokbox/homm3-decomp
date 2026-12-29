@@ -4,6 +4,8 @@
 #include "Game/mapzoom.h"
 
 #include <algorithm>
+#include <array>
+#include <set>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -66,7 +68,7 @@ void checkAxis(const mapzoom::View& v, bool horizontal, int screenExtent)
 
 
 u16 referenceSample(const std::vector<u16>& source, int stride, int offset,
-                    const mapzoom::View& v, int x, int y)
+                    const mapzoom::View& v, int x, int y, bool legacy=false)
 {
     // Independent floating reference. RGB565 is three integers, not one
     // interpolated packed number.
@@ -77,7 +79,7 @@ u16 referenceSample(const std::vector<u16>& source, int stride, int offset,
         g += ((c >> 5) & 63) * weight;
         b += (c & 31) * weight;
     };
-    if (v.percent < 100) {
+    if (v.percent < 100 || (v.percent > 100 && !legacy)) {
         const double scale = 100.0 / v.percent;
         const double l = x * scale, t = y * scale;
         const double right = (x + 1) * scale, bottom = (y + 1) * scale;
@@ -198,6 +200,104 @@ u16 rgb(int r, int g, int b)
     return static_cast<u16>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
+// Independent representative pixel-art fixtures. The sprite is an original
+// 32×32 silhouette with a one-pixel outline, colored terrain and road;
+// the road and checker patterns deliberately expose aliasing or lost color.
+u16 pattern(int kind,int x,int y,int width,int height)
+{
+    const u16 grass=rgb(32,97,35), light=rgb(115,156,67), road=rgb(219,150,46),
+              outline=rgb(23,19,18), body=rgb(44,106,196), gold=rgb(239,214,93);
+    if (kind==0) return (x+y)%2 ? u16{0xffff} : u16{0};
+    if (kind==1) return x==width/3 || y==height/3 ? road : grass;
+    if (kind==2) return std::abs(y-x/2-3)==0 ? road : grass;
+    const int lx=x%32,ly=y%32;
+    if ((lx>=9&&lx<23&&ly>=7&&ly<27) || (lx>=6&&lx<26&&ly>=12&&ly<21)) {
+        if (lx==9||lx==22||ly==7||ly==26||lx==6||lx==25)
+            return outline;
+        if ((lx==14||lx==18)&&ly>=11&&ly<=14) return gold;
+        return body;
+    }
+    if ((lx+3*ly)%19==0) return light;
+    return grass;
+}
+
+using ChannelMean=std::array<double,3>;
+ChannelMean mean(const std::vector<u16>& image)
+{
+    ChannelMean result{};
+    for (const auto p:image) {
+        result[0]+=p>>11;
+        result[1]+=(p>>5)&63;
+        result[2]+=p&31;
+    }
+    for (double& c:result) c/=image.size();
+    return result;
+}
+double meanError(ChannelMean a,ChannelMean b)
+{
+    return std::max({std::abs(a[0]-b[0]),std::abs(a[1]-b[1]),std::abs(a[2]-b[2])});
+}
+double retained(const std::vector<u16>& image,const std::set<u16>& palette)
+{
+    size_t count=0;
+    for (u16 c:image) count+=palette.count(c);
+    return static_cast<double>(count)/image.size();
+}
+
+void sharpPatterns()
+{
+    // 120 is divisible by every selected integer zoom ratio; the fitted
+    // footprint exactly covers the whole source for fair mean comparison.
+    constexpr int w=120,h=120;
+    constexpr std::array<const char*,4> names={"checker","thin road","diagonal","32px sprites"};
+    for (const int z:{50,75,100,125,150,200}) {
+        const mapzoom::View v(z,0,0,w,h);
+        for (int kind=0;kind<4;++kind) {
+            std::vector<u16> src(v.width*v.height);
+            for (int y=0;y<v.height;++y)
+                for (int x=0;x<v.width;++x)
+                    src[y*v.width+x]=pattern(kind,x,y,v.width,v.height);
+            const auto quality=scale(v,w,h,src,mapzoom::Filter::Quality);
+            const auto nearest=scale(v,w,h,src,mapzoom::Filter::Nearest);
+            std::vector<u16> old(w*h);
+            for (int y=0;y<h;++y)
+                for (int x=0;x<w;++x)
+                    old[y*w+x]=referenceSample(src,v.width,0,v,x,y,true);
+            const std::set<u16> palette(src.begin(),src.end());
+            const double newMean=meanError(mean(src),mean(quality));
+            const double oldMean=meanError(mean(src),mean(old));
+            const double nearestMean=meanError(mean(src),mean(nearest));
+            const double newRetained=retained(quality,palette);
+            const double oldRetained=retained(old,palette);
+            std::printf("%d%% %-12s palette retention old %.2f%% -> %.2f%%; max mean RGB565 error old %.3f -> %.3f (nearest %.3f)\n",
+                z,names[kind],oldRetained*100,newRetained*100,oldMean,newMean,nearestMean);
+            check(newMean<=0.51,"footprint integrates source mean within half a channel level",z,kind);
+            if (z>100)
+                check(newRetained>=oldRetained,"enlargement retains at least as many source palette colors as prior smoothstep",z,kind);
+            if (z==200)
+                check(quality==nearest && newRetained==1.0,"200% exact unblurred 2x2 replication",z,kind);
+            if (z==100)
+                check(quality==src,"100% identity even on mixed sprite/road patterns",z,kind);
+            if (z<100 && (kind==0 || kind==1))
+                check(newMean<=nearestMean+0.01,"shrink retains checker/road coverage rather than dropping pixels",z,kind);
+            if (kind==0 && z==50)
+                check(std::all_of(quality.begin(),quality.end(),[](u16 c){return c==0x8410;}),
+                      "checkerboard becomes its correct midpoint rather than aliases",z,kind);
+            if (z>=125 && kind==0)
+                check(newRetained>oldRetained,"sharp magnification preserves checkerboard cores",z,kind);
+        }
+    }
+    // Odd screen widths exercise the final one-pixel tail of the integer
+    // 2x scaler, not only the even widths used by native game canvases.
+    for (int wOdd:{1,3,17,593}) {
+        const mapzoom::View v(200,0,0,wOdd,15);
+        std::vector<u16> src(v.width*v.height);
+        for (size_t i=0;i<src.size();++i) src[i]=static_cast<u16>(i*137u);
+        check(scale(v,wOdd,15,src,mapzoom::Filter::Quality)==
+              scale(v,wOdd,15,src,mapzoom::Filter::Nearest),"integer enlargement odd output tail",200,wOdd);
+    }
+}
+
 // Analytic, original synthetic grass, trails, tree silhouettes and stones,
 // to make aliasing and interpolation on textured pixels visible without
 // loading any game files.
@@ -276,6 +376,7 @@ int main(int argc, char** argv)
         return 0;
     }
     checkQuality();
+    sharpPatterns();
     for (int p = -8192; p <= 8192; ++p)
         for (int divisor : {1, 3, 32, 100})
             check(mapzoom::floorDiv(p, divisor) == std::floor(p / double(divisor)),
