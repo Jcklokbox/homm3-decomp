@@ -346,3 +346,13 @@ homm3_game_cpp(homm3_engine_types)
 include("${PROJECT_SOURCE_DIR}/tests/editor/resources.cmake")
 
 include("${PROJECT_SOURCE_DIR}/tests/editor/campaign.cmake")
+
+if(HOMM3_PLATFORM STREQUAL "Linux")
+  add_executable(homm3_battle_panel_render_tests battle_panel_render.cpp)
+  homm3_game_cpp(homm3_battle_panel_render_tests)
+  target_link_libraries(homm3_battle_panel_render_tests PRIVATE ResourceManager Platform zlib)
+  add_test(NAME battle_panel_render COMMAND homm3_battle_panel_render_tests)
+  add_test(NAME battle_panel_render_fsr COMMAND homm3_battle_panel_render_tests fsr)
+  set_tests_properties(battle_panel_render battle_panel_render_fsr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+endif()

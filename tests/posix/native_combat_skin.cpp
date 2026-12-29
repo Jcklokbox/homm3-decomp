@@ -74,7 +74,21 @@ void wholeDef()
         }
         check(head&&foot&&!repeat,"complete unique icon top/bottom rendered once");
     }
-    std::puts("Old fitted DEF duplication reproduced; whole DEF and raised/pressed/disabled bevels pass");
+    for(i32 state=0;state<3;++state) {
+        const auto a=battlelayer::art(1);
+        Bitmap16Bit tile(a.width,a.height);
+        tile.FillRect(0,0,a.width,a.height,guard);
+        check(nativesprite::drawBeveledButton(&sprite,state,&tile,{0,0,a.width,a.height},4),"native bevel plus aspect-fit artwork");
+        for(int x=5;x<a.width-5;++x)for(int y=0;y<4;++y)
+            check(*tile.GetMap(x,y)==palette.Palette[state==1?12:11],"fixed four-pixel highlight");
+        bool head=false,foot=false;
+        for(int x=4;x<a.width-4;++x)for(int y=4;y<a.height-4;++y){
+            head|=*tile.GetMap(x,y)==palette.Palette[state==1?15:13];
+            foot|=*tile.GetMap(x,y)==palette.Palette[14];
+        }
+        check(head&&foot,"whole icon fits, no lost head or foot");
+    }
+    std::puts("Old tiled duplication reproduced; actual normal/pressed/disabled native bevel and complete icon render");
 }
 void rail()
 {
@@ -84,18 +98,18 @@ void rail()
     b.FillRect(0,0,800,platform::kBattleCanvasHeight,guard);
     // Real native frame renderer, then simulate foreground groups, cards
     // and a partial board repaint within its own 556px bounds.
-    combatstyle::drawFrame(&b,layout.bar,theme,false,3,false);
+    // No outer panel frame; only the separate groups own chrome.
     auto repaint=[&](uilayout::Rect r){ b.FillRect(r.x,r.y,r.width,r.height,0x5678); };
     for(auto r:{layout.leftGroup,layout.rightGroup,layout.queue,layout.log}) repaint(r);
     repaint({0,0,800,556});
     for(int x=4;x<796;++x){
         check(*b.GetMap(x,layout.bar.y)!=theme.gold,"no upper rail");
-        check(*b.GetMap(x,layout.bar.y+layout.bar.height-2)==theme.gold,"gold lower rail retained");
+        check(*b.GetMap(x,layout.bar.y+layout.bar.height-1)==guard,"no gold shared lower rail");
     }
-    check(layout.queue.y==layout.bar.y && layout.leftGroup.y==layout.queue.y &&
-          layout.log.y+layout.log.height<=layout.bar.y+layout.bar.height-4,
+    check(layout.queue.y==layout.bar.y+battlelayer::topClear && layout.leftGroup.y==layout.queue.y &&
+          layout.log.y+layout.log.height<=layout.bar.y+layout.bar.height-1,
           "foreground starts at the battlefield edge");
-    std::puts("Native open top and bottom edge survive repaint");
+    std::puts("Independent group top clearance survives repaint");
 }
 }
 int main(){wholeDef();rail();}

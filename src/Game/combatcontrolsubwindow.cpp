@@ -95,9 +95,8 @@ void paintCount(Bitmap16Bit* screen,uilayout::Rect box,uilayout::Rect meter,u16 
         screen->FillRect(meter.x+1,meter.y,meter.width-2,1,combatstyle::shade(theme.health,176));
 }
 
-// The tall combat bar uses the native leather material and the original
-// combat bar's outer frame pixels only. The old button sockets and status
-// rectangle are NOT stretched into the new layout.
+// A neutral leather background only; all chrome belongs to individual
+// groups. The original battlefield perimeter is not painted twice.
 class TExtendedCombatBar : public bitmapBorder {
     Bitmap816* leather;
 public:
@@ -114,12 +113,11 @@ public:
         const auto empty=bar.unusedControl;
         screen->Darken(empty.x,empty.y,empty.width,empty.height);
         auto& layer=battlelayer::panel();
-        if (dst.x==0 && dst.y==battlelayer::field && dst.width==battlelayer::nativeW &&
-            dst.height==battlelayer::nativeH && !std::getenv("HOMM3_NATIVE_BELT")) {
+        if (dst.x==0 && dst.y==battlelayer::board && dst.width==battlelayer::nativeW &&
+            dst.height==battlelayer::nativeH+battlelayer::topClear && !std::getenv("HOMM3_NATIVE_BELT")) {
             layer.begin(screen);
         } else {
             layer.clear();
-            battleFrame(screen,bar.bar,false,3,false);
             battleFrame(screen,bar.leftGroup,false,2);
             battleFrame(screen,bar.rightGroup,false,2);
         }

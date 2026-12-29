@@ -24,21 +24,21 @@ struct BarLayout {
 };
 // Approved HTML at 1460x156 physical pixels, nominal source width 800.
 // Use measured edges rather than ratios of the previous V16 layout.
-// The top border has zero height. Every panel child starts in this same box.
+// The 2px top transition is neutral leather, not a second frame.
 constexpr i32 referenceWidth=1460, nominalWidth=800;
 constexpr i32 logical(i32 physical) {
     return (physical*nominalWidth+referenceWidth/2)/referenceWidth;
 }
 constexpr i32 queueHeight=logical(100);
-constexpr i32 groupLeft=logical(185)-logical(7);
-constexpr i32 groupRight=logical(1453)-logical(1274);
+constexpr i32 groupLeft=logical(battlelayer::left.x+battlelayer::left.width)-logical(battlelayer::left.x);
+constexpr i32 groupRight=logical(battlelayer::right.x+battlelayer::right.width)-logical(battlelayer::right.x);
 constexpr i32 cardPitchNumerator=3963,cardPitchDenominator=100,cardPitchPhase=55; // measured 72.33 / 1.825
 constexpr BarLayout extendedLayout(Rect bar)
 {
     using namespace uilayout;
     // Keep a full native pixel gap on both sides even when 1px/1.825 rounds
     // one of the edges to touch. Both groups retain their measured anchors.
-    const Rect content=inset(bar,{logical(7),0,logical(7),logical(8)});
+    const Rect content=inset(bar,{logical(2),battlelayer::topClear,logical(2),logical(2)});
     const auto columns=arrange(content,Axis::Row,
         std::array{fixed(groupLeft),fill(),fixed(groupRight)},logical(1));
     const auto timeline=arrange(columns[1],Axis::Column,
@@ -48,8 +48,9 @@ constexpr BarLayout extendedLayout(Rect bar)
         const auto base=battlelayer::hitCell(start);
         for(int k=0;k<4;++k) {
             auto cell=battlelayer::hitCell(start+k);
-            cell.x=group.x+2+(cell.x-base.x);
-            cell.y=group.y+2+(cell.y-base.y);
+            const auto designGroup=start==0?battlelayer::left:battlelayer::right;
+            cell.x=group.x+(base.x-logical(designGroup.x))+(cell.x-base.x);
+            cell.y=group.y+(base.y-battlelayer::field)+(cell.y-base.y);
             if (k>=2) cell.height=group.y+group.height-2-cell.y;
             result[k]=cell;
         }

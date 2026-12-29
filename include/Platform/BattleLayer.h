@@ -7,13 +7,20 @@
 // final output pass. The underlying game and its pointer use logical pixels.
 namespace battlelayer {
 using uilayout::Rect;
-constexpr int W=1460,H=156, nativeW=800,nativeH=85,field=556;
-constexpr Rect left{7,0,178,148}, right{1274,0,179,148}, logBox{186,102,1087,46};
+constexpr int W=1460,H=156, nativeW=800,nativeH=85,board=556,topClear=2,field=board+topClear;
+// The battlefield supplies its own outer border. The control panel is
+// three independent groups, with a narrow neutral gap above and below.
+// Reclaim the removed decorative perimeter for real button area.
+constexpr Rect left{2,0,183,154}, right{1274,0,184,154}, logBox{186,102,1087,52};
 constexpr Rect gridCell(int i) {
     const Rect group=i<4?left:right;
     const int a=group.x+4, b=group.x+group.width-4, mid=(a+b+1)/2;
-    // Row boundary 73.5, 1px gap, second row starts at 74.5.
-    return {i%2?mid:a,i%4<2?4:75,i%2?b-mid:mid-a,i%4<2?70:69};
+    constexpr int edge=4,gap=1;
+    const int innerHeight=group.height-2*edge;
+    const int top=(innerHeight-gap+1)/2;
+    const bool first=i%4<2;
+    return {i%2?mid:a,first?edge:edge+top+gap,
+            i%2?b-mid:mid-a,first?top:innerHeight-gap-top};
 }
 constexpr Rect card(int slot) {
     // Chromium stores the .33 gap as 21/64 of a pixel.
@@ -74,20 +81,15 @@ struct Layer {
         output.resize(W*H);
         baseline.resize(nativeW*nativeH);
         remember(screen,{0,field,nativeW,nativeH});
-        // CSS border-image widths (top, right, bottom, left) = (0,7,8,7).
-        const u32 outer[]={0xff514a28,0xffcdba63,0xffddc362,0xff9d873e,0xff52461f,0xff090804,0xff010101};
-        const u32 foot[]={0xff0e0e07,0xff030302,0xff645c36,0xffccba66,0xffd4bb55,0xffba9828,0xff40340d,0xff0a0501};
-        for(int i=0;i<8;++i) fill({0,148+i,W,1},foot[i]);
-        for(int i=0;i<7;++i) {
-            fill({i,0,1,H-i},outer[i]);
-            fill({W-i-1,0,1,H-i},outer[i]);
-        }
+        // No enclosing frame: the underlying game owns the battlefield
+        // perimeter. Only the independent widget groups have gold trim.
         const u32 bevel[]={0xff423619,0xffa78942,0xffd2b460,0xffe1c982};
         for(auto group:{left,right}) {
             trim(group,bevel,true);
             const int x=gridCell(group.x==left.x?1:5).x;
-            fill({x-1,4,1,140},0xffc9b176);
-            fill({group.x+4,74,group.width-8,1},0xffc9b176);
+            const auto top=gridCell(group.x==left.x?0:4);
+            fill({x-1,4,1,group.height-8},0xffc9b176);
+            fill({group.x+4,top.y+top.height,group.width-8,1},0xffc9b176);
         }
     }
     void logTrim() {
@@ -96,7 +98,7 @@ struct Layer {
     }
     void queue(int count) {
         fill({186,0,1087,100},0);
-        const u32 edge[]={0xff110e09,0xff8e713a,0xffd1b570,0xffc2ae77};
+        const u32 edge[]={0xff110e09,0xffb79c60,0xffd1b570,0xffc2ae77};
         for(int i=0;i<std::min(count,15);++i) {
             auto r=card(i);
             trim(r,edge);

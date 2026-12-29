@@ -14,12 +14,12 @@ struct Surface {
 };
 int main() {
     Layer& l=panel();
-    Surface native(800,641);
+    Surface native(800,field+nativeH);
     l.begin(&native);
     auto pixel=[&](int x,int y){return l.paint[y*W+x];};
     for(int x=0;x<W;++x) {
-        check(bool(pixel(x,0))==(x<185||x>=1274),"no extra rail");
-        for(int y=148;y<156;++y)check(pixel(x,y)!=0,"bottom trim");
+        check(bool(pixel(x,0))==((x>=left.x&&x<left.x+left.width)||(x>=right.x&&x<right.x+right.width)),"individual top borders, no extra rail");
+        for(int y=154;y<156;++y)check(pixel(x,y)==0,"no enclosing bottom trim");
     }
     check(!pixel(186,100) && !pixel(186,101),"row gap");
     const auto b=queuecard::layout(true);
@@ -27,8 +27,8 @@ int main() {
     std::size_t checked=0;
     for(int i=0;i<8;++i) {
         auto r=gridCell(i);
-        const int x[]={11,96,11,96,1278,1364,1278,1364};
-        check(same(r,{x[i],i%4<2?4:75,i==4||i==6?86:85,i%4<2?70:69}),"DOM cell bounds");
+        check(r.width>=87 && r.height>=72,"extra button space");
+        check(!art(i).contains(r.x+r.width,r.y),"art bounded");
         check(same(regions[i],hitCell(i)),"one grid for paint and hit testing");
         check(regions[i].contains(nx(r.x+r.width/2),field+ny(r.y+r.height/2)),"hit center");
         auto a=art(i);
@@ -56,12 +56,14 @@ int main() {
         l.health(i,32);
         check(pixel(r.x+35,70)!=pixel(r.x+36,70),"half health");
     }
-    for(int y=102;y<148;++y) for(int x=186;x<1273;++x)
-        check(bool(pixel(x,y))==(x<191||x>=1268||y<107||y>=143),"5px log");
+    for(int y=102;y<154;++y) for(int x=186;x<1273;++x)
+        check(bool(pixel(x,y))==(x<191||x>=1268||y<107||y>=149),"5px log");
     l.queue(0);
     check(!pixel(187,0)&&!pixel(204,70),"no hidden queue frame");
     auto src=native.data.data()+field*800;
     check(l.compose(src,800)&&!l.compose(src,800),"stable UI cached");
+    for(int y=0;y<H;++y)
+        check(!l.output[y*W]&&!l.output[y*W+W-1],"no extra outer side trim");
     auto changed=ny(40)*800+nx(44);
     src[changed]^=0xffff;
     check(l.compose(src,800)&&!l.output[40*W+44],"pointer wins");
