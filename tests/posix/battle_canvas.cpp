@@ -96,7 +96,9 @@ void eventAt(SDL_Renderer* renderer,SDL_Window* win,i32 expectedY) {
     bool moved=false,down=false,up=false,wheel=false;
     for(int i=0;i<100&&!(up&&wheel);++i) {
         platform::InputEvent actual{};
-        if(!pollInput(actual)) continue;
+        // Host event pumping is intentionally throttled. A tight empty
+        // loop can finish before the next pump on fast SDL backends.
+        if(!pollInput(actual)) { SDL_Delay(1); continue; }
         if(actual.kind==platform::inputPointerMove && std::abs(actual.y-expectedY)<=1) moved=true;
         if(actual.kind==platform::inputLeftDown) {
             check(std::abs(actual.y-expectedY)<=1 && std::abs(actual.x-400)<=1,"actual SDL press maps through height");
@@ -170,8 +172,22 @@ int main(int argc,char** argv) {
             stale.button.button=SDL_BUTTON_LEFT; stale.button.x=200; stale.button.y=200;
             check(SDL_PushEvent(&stale),"old-geometry event queued");
             check(platform::setWindowHeight(kBattleHeight),"enter battle height");
+            // Give the actual host event pump time to run before deciding
+            // the old press was discarded. Release the stale physical
+            // button as well, if a backend tracked it as held.
             platform::InputEvent old{};
-            while(pollInput(old)) check(old.kind!=platform::inputLeftDown,"old-space press discarded");
+            for (int pump=0;pump<10;++pump) {
+                while(pollInput(old))
+                    check(old.kind!=platform::inputLeftDown,"old-space press discarded");
+                SDL_Delay(1);
+            }
+            stale.type=SDL_EVENT_MOUSE_BUTTON_UP; stale.button.down=false;
+            check(SDL_PushEvent(&stale),"old-space release");
+            for (int pump=0;pump<10;++pump) {
+                while(pollInput(old))
+                    check(old.kind!=platform::inputLeftDown,"old release cannot click");
+                SDL_Delay(1);
+            }
             check(width()==sourceWidth && !marginWaits(),"width unchanged and adoption deferred");
             check(platform::graphicsFilter()==filter,"requested filter retained");
             auto extended=platform::surfacePixels(front);
