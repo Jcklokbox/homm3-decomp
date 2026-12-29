@@ -121,7 +121,10 @@ void log(const char* line)
 {
     if (!g_session || !g_session->log)
         return;
-    std::fprintf(g_session->log, "%s %10u %s\n", stamp("%H:%M:%S").c_str(), host::ticks(), line);
+    // A diagnostic timestamp must not run the frame pump, advance the
+    // game clock, or yield into another task. In particular, applyFilter
+    // logs while a source-canvas transaction is being prepared.
+    std::fprintf(g_session->log, "%s %10u %s\n", stamp("%H:%M:%S").c_str(), host::clockUnread(), line);
     std::fflush(g_session->log);
 }
 

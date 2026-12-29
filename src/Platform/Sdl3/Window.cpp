@@ -281,6 +281,9 @@ const char* filterName(GraphicsFilter filter)
 #endif
 i32 g_margin = 0;
 i32 g_height = kHeight;
+// Texture, shader and CPU pixels form one presentation transaction. A
+// pending dirty frame is not allowed to observe their intermediate sizes.
+bool g_heightTransition = false;
 // Keep the proven legacy texture available for a no-allocation return.
 SDL_Texture* g_legacyTexture = nullptr;
 SDL_MouseButtonFlags g_suppressedMouseButtons = 0;
@@ -1244,6 +1247,7 @@ bool showWidth()
 
 bool setHeight(i32 nextHeight)
 {
+    if (g_heightTransition) return false;
     if (nextHeight == height()) return true;
     if ((nextHeight != kHeight && nextHeight != kBattleHeight) || !g_renderer || !g_texture
         || host::currentTask() != host::kMainTask || cameraFrameBatchActive())
@@ -1251,6 +1255,10 @@ bool setHeight(i32 nextHeight)
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
     if (g_filterPreview) return false;
 #endif
+    struct HeightTransition {
+        HeightTransition() { g_heightTransition = true; }
+        ~HeightTransition() { g_heightTransition = false; }
+    } transition;
     if (!SDL_FlushRenderer(g_renderer)) return false;
     const bool entering = nextHeight == kBattleHeight;
     std::vector<std::uint16_t> larger;
@@ -1565,9 +1573,16 @@ bool draw(const std::uint16_t* pixels)
         && SDL_RenderTexture(g_renderer, g_texture, nullptr, nullptr);
 }
 
+// Never pass a short CPU image to either SDL_UpdateTexture or GL upload.
+// It is not legal to inspect picture() during a height transaction.
+bool completePicture()
+{
+    return !g_heightTransition && g_screen.size()==static_cast<std::size_t>(width())*height();
+}
 bool drawForTest()
 {
-    return g_renderer && g_texture && draw(picture().data()) && SDL_FlushRenderer(g_renderer);
+    return g_renderer && g_texture && completePicture()
+        && draw(picture().data()) && SDL_FlushRenderer(g_renderer);
 }
 
 u64 lastPresentedPictureTime()
@@ -1586,10 +1601,14 @@ bool cameraFrameBatchActive()
 
 void present()
 {
-    if (cameraFrameBatchActive())
+    if (g_heightTransition || cameraFrameBatchActive())
         return;
     if (!g_dirty || !g_texture || host::currentTask() != host::kMainTask)
         return;
+    if (!completePicture()) {
+        host::report("screen geometry", "CPU picture size does not match source geometry");
+        return;
+    }
     if (!g_replay) {
         std::uint64_t now = SDL_GetTicksNS();
         if (now - g_lastPresent < kPresentInterval)
@@ -1629,6 +1648,7 @@ const std::uint64_t kStanding = 4000000;  // nanoseconds
 
 void presentStanding()
 {
+    if (g_heightTransition) return;
     if (!g_replay && host::currentTask() == host::kMainTask && focus::dropOldFrame())
         g_dirty = true;
     if (g_dirty && !g_replay && SDL_GetTicksNS() - g_changedAt >= kStanding)

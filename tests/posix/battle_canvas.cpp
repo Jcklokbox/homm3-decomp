@@ -127,17 +127,19 @@ void bmpHeight(const std::string& path,i32 expected) {
 int main(int argc,char** argv) {
     const char* driver=argc>1?argv[1]:"opengles2";
     const bool gpu=std::strcmp(driver,"software")!=0;
+    const bool recorded=argc>2 && std::strcmp(argv[2],"recorded")==0;
     Temp tmp;
     check(!tmp.path.empty(),"temp directory");
     setenv("HOMM3_DATA",tmp.path.c_str(),1);
     setenv("HOMM3_USER_DATA",(tmp.path+"/user").c_str(),1);
-    setenv("HOMM3_INPUT_RECORD","off",1);
+    if(recorded) unsetenv("HOMM3_INPUT_RECORD");
+    else setenv("HOMM3_INPUT_RECORD","off",1);
     setenv("HOMM3_SCREEN_WIDTH","800",1);
     setenv("HOMM3_SCALE","nearest",1);
     unsetenv("HOMM3_INPUT_REPLAY");
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,driver,SDL_HINT_OVERRIDE);
     if(!platform::host::startup()) return 77;
-    platform::WindowSetup setup{}; setup.title="Battle canvas regression"; setup.fullScreen=gpu && !(argc>2 && std::strcmp(argv[2],"native")==0);
+    platform::WindowSetup setup{}; setup.title="Battle canvas regression"; setup.fullScreen=gpu && !recorded && !(argc>2 && std::strcmp(argv[2],"native")==0);
     if(!platform::openWindow(setup)) { platform::host::shutdown(); return 77; }
     int count=0; SDL_Window** wins=SDL_GetWindows(&count);
     SDL_Window* win=count==1?wins[0]:nullptr;
@@ -146,6 +148,28 @@ int main(int argc,char** argv) {
     if(!renderer || std::strcmp(SDL_GetRendererName(renderer),driver)!=0) { platform::host::shutdown(); return 77; }
     platform::ColorMasks masks{};
     platform::Surface front=platform::openScreen(&masks);
+    if(recorded) {
+        check(std::filesystem::exists(tmp.path+"/user/sessions"),"session logging actually enabled");
+        check(platform::setGraphicsFilter(GraphicsFilter::Fsr),"recorded FSR filter");
+        for (bool extended:{false,true,false}) {
+            std::fill_n(screen(),width()*height(),0xf800);
+            markDirty(width()*height());
+            SDL_Delay(25); // pending frame is eligible for an immediate real present
+            const auto before=lastPresentedPictureTime();
+            platform::host::log("recorded resize: pending dirty frame");
+            check(lastPresentedPictureTime()==before,"session logging cannot present a frame");
+            check(platform::setWindowHeight(extended?kBattleHeight:kHeight),"recorded resize with a pending frame");
+            check(lastPresentedPictureTime()==before,"height transaction cannot present midway");
+            if (extended)
+                std::fill_n(screen()+width()*kHeight,width()*(height()-kHeight),0x001f);
+            check(drawForTest(),"complete geometry is renderable");
+            check(SDL_RenderPresent(renderer),"present complete framebuffer");
+        }
+        platform::releaseSurface(front);
+        platform::host::shutdown();
+        std::puts("Recorded dirty-frame FSR resize: logging remains passive and both canvas sizes render");
+        return 0;
+    }
     check(!platform::setWindowHeight(700),"invalid source height rejected");
     for(i32 sourceWidth:{800,960,1060}) {
 #if HOMM3_WIDE_SCREEN
