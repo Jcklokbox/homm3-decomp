@@ -2,6 +2,8 @@
 #define HOMM3_CONST_BITSET_ITERATOR_H
 
 #include <bitset>
+#include <cstddef>
+#include <iterator>
 
 #include "fixed_ints.h"
 
@@ -18,6 +20,12 @@
 template<size_t N>
 class bitset_const_iterator_type {
 public:
+    using iterator_category = std::input_iterator_tag;
+    using value_type = bool;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = bool;
+
     bitset_const_iterator_type(const std::bitset<N>& bits, size_t position)
         : m_bits(&bits), m_position(position) {}
     bool operator*() const { return (*m_bits)[m_position]; }
@@ -25,6 +33,12 @@ public:
     {
         ++m_position;
         return *this;
+    }
+    bitset_const_iterator_type operator++(int)
+    {
+        const auto previous = *this;
+        ++*this;
+        return previous;
     }
     size_t position() const { return m_position; }
 
