@@ -356,3 +356,10 @@ if(HOMM3_PLATFORM STREQUAL "Linux")
   set_tests_properties(battle_panel_render battle_panel_render_fsr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30
     ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
 endif()
+
+if(HOMM3_PLATFORM STREQUAL "Linux")
+  add_executable(homm3_battle_components_tests battle_components.cpp ../../src/Game/battlecomponents.cpp)
+  homm3_game_cpp(homm3_battle_components_tests)
+  target_link_libraries(homm3_battle_components_tests PRIVATE ResourceManager Platform zlib)
+  add_test(NAME battle_components COMMAND homm3_battle_components_tests)
+endif()

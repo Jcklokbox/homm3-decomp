@@ -159,6 +159,15 @@ struct Layer {
         }
         dirty=true;
     }
+    // Component textures and alpha composition are RGB888, not a second
+    // RGB565 quantisation. The normal logical backing is still copied below.
+    bool artworkArgb(const std::vector<u32>& bitmap,Rect r) {
+        if(r.x<0||r.y<0||r.width<=0||r.height<=0||r.x+r.width>rasterWidth()||r.y+r.height>H||
+           bitmap.size()!=static_cast<size_t>(r.width)*r.height)return false;
+        for(int row=0;row<r.height;++row)
+            std::copy_n(bitmap.data()+row*r.width,r.width,paint.data()+(r.y+row)*rasterWidth()+r.x);
+        dirty=true;return true;
+    }
     template<class Screen> void copyTo(Screen* screen,Rect design) {
         const auto r=geometry.logical(design);
         for(int y=0;y<r.height;++y)for(int x=0;x<r.width;++x) {

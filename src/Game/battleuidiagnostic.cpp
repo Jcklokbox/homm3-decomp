@@ -123,7 +123,13 @@ int renderBattleUIDiagnostic(const char* output)
             const auto source=uilayout::anchor({0,0,96,80},s->GetWidth(),s->GetHeight(),uilayout::Align::Center,uilayout::Align::Center);
             if(!nativesprite::drawWhole(s,state,&original,source))return 1;
             Bitmap16Bit fitted(a.width,a.height);
-            if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height},true,i))return 1;
+            std::vector<u32> components;
+            if(battlecomponents::drawFromLocal(s,i,state,a.width,a.height,leather,components)) {
+                for(int yy=0;yy<a.height;++yy)for(int xx=0;xx<a.width;++xx){
+                    const u32 c=components[yy*a.width+xx];
+                    *fitted.GetMap(xx,yy)=static_cast<u16>(((c>>19)&31)<<11|((c>>10)&63)<<5|((c>>3)&31));
+                }
+            } else if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height},true,i))return 1;
             snapshot(sheet,original,x,y+17);snapshot(sheet,fitted,x+106,y+17);
         }
     }

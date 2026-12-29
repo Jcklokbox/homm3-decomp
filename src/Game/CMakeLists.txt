@@ -66,6 +66,7 @@ target_sources(Heroes3 PRIVATE
   castle.cpp
   cmbtmgr.cpp
   combatcontrolsubwindow.cpp
+  battlecomponents.cpp
   combatoptionswindow.cpp
   combatresultswindow.cpp
   combatwindow.cpp

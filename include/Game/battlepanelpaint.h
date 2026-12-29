@@ -1,5 +1,6 @@
 #pragma once
 #include "Game/battlebuttonskin.h"
+#include "Game/battlecomponents.h"
 #include "Game/combatstyle.h"
 #include "font.h"
 #include <cstdio>
@@ -42,6 +43,11 @@ inline void begin(battlelayer::Layer& layer,Bitmap16Bit& screen,Bitmap816* leath
 }
 inline bool buttonTile(battlelayer::Layer& layer,int slot,const CSprite* sprite,int frame,Bitmap816* leather) {
     const auto r=layer.geometry.gridCell(slot);
+    std::vector<u32> components;
+    if(battlecomponents::drawFromLocal(sprite,slot,frame,r.width,r.height,leather,components))
+        return layer.artworkArgb(components,r);
+    // Unknown/modified source editions or any failed extraction retain
+    // the complete original protected whole-frame path from V24.
     Bitmap16Bit tile(r.width,r.height);
     if(!battlebutton::draw(sprite,frame,leather,&tile,{0,0,r.width,r.height},true,slot))return false;
     layer.artwork(tile,r);
