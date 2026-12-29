@@ -148,7 +148,7 @@ void cardGeometry()
     for (bool extended:{false,true}) {
         const auto layout=qc::layout(extended);
         check(layout.bar.x==0 && layout.bar.y==556 && layout.bar.width==800 &&
-              layout.bar.height==(extended?84:44),"battlefield y0..555 unchanged; explicit 600/640 control band");
+              layout.bar.height==(extended?85:44),"battlefield y0..555 unchanged; explicit 600/641 control band");
         std::vector<qc::Rect> regions{layout.surrender,layout.retreat,layout.options,layout.autoCombat,
             layout.cast,layout.wait,layout.defend,layout.queue};
         if(extended) regions.push_back(layout.log);
@@ -168,7 +168,7 @@ void cardGeometry()
             const int margin=(canvas-800)/2;
             for(auto r:regions) {
                 r.x+=margin;
-                check(inside(r,{0,0,canvas,extended?640:600}),"wide physical hit regions remain within canvas");
+                check(inside(r,{0,0,canvas,extended?641:600}),"wide physical hit regions remain within canvas");
             }
         }
         for (int entries=0;entries<=60;++entries) for(int page=-2;page<=65;++page) {
@@ -180,7 +180,7 @@ void cardGeometry()
                 continue;
             }
             const auto first=cards.card(0), last=cards.card(cards.count-1);
-            check(first.x==layout.queue.x && cards.width==qc::cardWidth(extended)
+            check(first.x==layout.queue.x+(extended?1:0) && cards.width==qc::cardWidth(extended)
                   && last.x+last.width<=layout.queue.x+layout.queue.width,
                   "fixed native slot size and left origin independent of page, round or population");
             for(int slot=0;slot<cards.count;++slot) {
@@ -197,7 +197,7 @@ void cardGeometry()
                 if(extended) check(fixedFit.width==32,"extended primary retains full native 32px creature image");
                 check(qc::slotAt(cards,card.x,card.y)==slot &&
                       qc::slotAt(cards,card.x+card.width-1,card.y+card.height-1)==slot &&
-                      qc::slotAt(cards,card.x+card.width,card.y)==(cards.gap()==0 && slot+1<cards.count?slot+1:-1) &&
+                      qc::slotAt(cards,card.x+card.width,card.y)==(slot+1<cards.count && cards.card(slot+1).x==card.x+card.width?slot+1:-1) &&
                       qc::slotAt(cards,card.x,card.y+card.height)==-1,
                       "card hitboxes include whole visual frame, not gap/outer edge");
                 if(slot>0) check(!overlap(cards.card(slot-1),card),"neighbor cards never overlap");
@@ -220,21 +220,54 @@ void composedLayout()
 {
     using namespace uilayout;
     const auto bar=qc::layout(true);
-    check(bar.queue.x==101 && bar.queue.y==559 && bar.queue.width==598 && bar.queue.height==54 &&
-          bar.log.x==101 && bar.log.y==614 && bar.log.width==598 && bar.log.height==23 &&
-          bar.surrender.x==4 && bar.surrender.y==560 && bar.retreat.x==52 &&
-          bar.queue.x-(bar.retreat.x+bar.retreat.width)==1 && bar.wait.x-(bar.queue.x+bar.queue.width)==1 &&
-          bar.options.y==598 && bar.cast.x==748 && bar.wait.x==700 &&
-          bar.placementNext.x==196 && bar.placementEnd.x==406,
-          "V13 button geometry preserved; symmetric 1px gaps around center");
-    for(int width:{800,960,1060}) for(int height:{640,664}) {
+    check(bar.queue.x==102 && bar.queue.y==556 && bar.queue.width==595 && bar.queue.height==55 &&
+          bar.log.x==102 && bar.log.y==612 && bar.log.width==595 && bar.log.height==25 &&
+          bar.leftGroup.x==4 && bar.rightGroup.x==698 &&
+          bar.queue.x-(bar.leftGroup.x+bar.leftGroup.width)==1 &&
+          bar.rightGroup.x-(bar.queue.x+bar.queue.width)==1 &&
+          bar.surrender.x==6 && bar.surrender.y==558 && bar.retreat.x==52 &&
+          bar.options.y==597 && bar.cast.x==747 && bar.wait.x==700,
+          "Approved reference groups, equal gaps, queue, log and native button bounds");
+    // Independently recorded DOM edges from approved 1460x156 DPR=1
+    // prototype. Compare the whole native rectangle mapped to that scale.
+    struct Measured { double x,y,w,h; };
+    double maxDelta=0;
+    const auto compare=[&](Rect r,Measured ref) {
+        constexpr double scale=1460.0/800.0;
+        const auto delta=[&](double a,double b){maxDelta=std::max(maxDelta,std::abs(a-b));};
+        delta(r.x*scale,ref.x);
+        delta((r.y-bar.bar.y)*scale,ref.y);
+        delta((r.x+r.width)*scale,ref.x+ref.w);
+        delta((r.y-bar.bar.y+r.height)*scale,ref.y+ref.h);
+    };
+    compare(bar.bar,{0,0,1460,156});
+    compare(bar.leftGroup,{7,0,178,148}); compare(bar.rightGroup,{1274,0,179,148});
+    compare(bar.log,{186,102,1087,46});
+    const std::array nativeControls{bar.surrender,bar.retreat,bar.options,bar.autoCombat,
+        bar.unusedControl,bar.cast,bar.wait,bar.defend};
+    const Measured domControls[]={{11,4,85,69.5},{96,4,85,69.5},{11,74.5,85,69.5},{96,74.5,85,69.5},
+        {1278,4,85.5,69.5},{1363.5,4,85.5,69.5},{1278,74.5,85.5,69.5},{1363.5,74.5,85.5,69.5}};
+    for(int i=0;i<8;++i) compare(nativeControls[i],domControls[i]);
+    const auto nativeCards=qc::cards(true,15,0);
+    for(int i=0;i<15;++i){
+        const double x=186.75+72.328125*i;
+        compare(nativeCards.card(i),{x,0,72,100});
+        if(i!=8){
+            compare(nativeCards.portrait(i),{x+4,4,64,63});
+            compare(nativeCards.healthBox(i),{x+4,67,64,8});
+            compare(nativeCards.countBox(i),{x+4,75,64,20});
+        }
+    }
+    check(maxDelta<=1.5,"all approved DOM boundaries within native raster quantization");
+    std::printf("Approved HTML native boundary max deviation %.3f physical pixels (1460x156 reference)\n",maxDelta);
+    for(int width:{800,960,1060}) for(int height:{641,664}) {
         const auto resized=qc::layout(true,width,height);
         const int capacity=qc::maxSlots(true,resized.queue);
         const auto full=qc::cards(true,resized.queue,capacity+3,0);
         const auto sparse=qc::cards(true,resized.queue,3,0);
         const auto first=full.card(0),again=sparse.card(0);
-        check(capacity==uilayout::capacity(resized.queue.width,39,0) &&
-              capacity==(width==800?15:width==960?19:22),"forecast capacity follows arranged width");
+        check(capacity==uilayout::pacedCapacity(resized.queue.width,39,qc::cardPitchNumerator,qc::cardPitchDenominator,qc::cardPitchPhase) &&
+              capacity==(width==800?15:width==960?19:21),"forecast capacity follows arranged width");
         check(first.x==again.x && first.y==again.y && first.width==again.width &&
               first.height==again.height,"14-to-3 or arbitrary population changes no slot geometry");
         const std::array regions{resized.surrender,resized.retreat,resized.options,resized.autoCombat,
@@ -248,7 +281,7 @@ void composedLayout()
             const auto r=full.card(i);
             check(inside(r,resized.queue) && qc::slotAt(full,r.x,r.y)==i &&
                   qc::slotAt(full,r.x+r.width-1,r.y+r.height-1)==i &&
-                  qc::slotAt(full,r.x+r.width,r.y)==(i+1<full.count?i+1:-1),"paint/hit use the same arranged card");
+                  qc::slotAt(full,r.x+r.width,r.y)==(i+1<full.count && full.card(i+1).x==r.x+r.width?i+1:-1),"paint/hit use the same arranged card");
         }
     }
     // An added component needs no screen-coordinate arithmetic: the same
@@ -264,7 +297,7 @@ void composedLayout()
     const auto tiny=component({10,20,21,30});
     check(tiny[0].width<=13 && tiny[1].width==0 && tiny[2].width==0,
           "overflow clips at content bounds without overlap");
-    std::puts("Composed layout: equal 1px group gaps, fixed card and button sizes; 800/960/1060 widths, 640/664 heights, reuse, clipping and hit parity passed");
+    std::puts("Composed layout: equal 1px group gaps, fixed card sizes and distributed pitch; 800/960/1060 widths, 641/664 heights, reuse, clipping and hit parity passed");
 }
 void nativeBattleStyle()
 {
@@ -289,11 +322,11 @@ void nativeBattleStyle()
           "meter fills only its framed inner width");
     const auto cards=qc::cards(true,15,0);
     for(int i=0;i<cards.count;++i) {
-        auto portrait=cards.portrait(i); --portrait.height;
+        auto portrait=cards.portrait(i);
         const auto count=cards.countBox(i);
-        const qc::Rect meter{count.x,count.y-3,count.width,4};
+        const auto meter=cards.healthBox(i);
         check(inside(meter,cards.card(i)) && !overlap(portrait,meter) &&
-              meter.y+meter.height==count.y+1,"gold meter edge reserves native picture padding and count edge");
+              meter.y+meter.height==count.y,"gold meter edge reserves native picture padding and count edge");
         check(qc::slotAt(cards,meter.x,meter.y)==i,"style never changes the hit box");
     }
     std::puts("Native battle style: gold tokens, leather texture/color preservation, outlined HP geometry passed");

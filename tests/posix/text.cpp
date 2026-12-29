@@ -452,7 +452,7 @@ void newQueuePortraitPixels()
     auto background=[](int x,int y)->u16 { return ((x+y)%2)?0x4a45:0x5aa6; };
     for(bool extended:{false,true}) {
         const auto cards=qc::cards(extended,extended?14:6,0);
-        const auto card=cards.card(0),portrait=cards.portrait(0),number=cards.countBox(0,true),flag=cards.flagBox(0);
+        const auto card=cards.card(0),portrait=cards.portrait(0),number=cards.countBox(0),flag=cards.flagBox(0);
         const auto fitted=qc::fit({0,0,sw,sh},portrait);
         Bitmap16Bit board(800,664);
         board.FillRect(0,0,800,664,guard);
@@ -590,7 +590,7 @@ void combatDiagnostic()
             if (extended) battle.FillRect(count.x,count.y,count.width,count.height,palette.Palette[15+i%3]);
             label(battle,count,text);
         }
-        save(extended?"queue-640-synthetic.ppm":"queue-600-synthetic.ppm",battle,0,540,800,H-540);
+        save(extended?"queue-641-synthetic.ppm":"queue-600-synthetic.ppm",battle,0,540,800,H-540);
     }
     Bitmap16Bit options(c::width,c::height);options.FillRect(0,0,c::width,c::height,0x4a45);
     options.FrameRect(0,0,c::width,c::height,0xbdf0);options.FrameRect(3,3,c::width-6,c::height-6,0xbdf0);

@@ -18,31 +18,44 @@ struct BarLayout {
     Rect bar,queue,log,logUp,logDown;
     Rect surrender,retreat,options,autoCombat,cast,wait,defend;
     Rect placementNext,placementEnd;
+    Rect leftGroup,rightGroup,unusedControl;
 };
-// The compact fallback is a legacy resource with fixed sockets. Only the
-// two-row bar is composed; its children have independent reusable layouts.
+// Approved HTML at 1460x156 physical pixels, nominal source width 800.
+// Use measured edges rather than ratios of the previous V16 layout.
+// Native geometry is rounded once; 85px band is the nearest logical height.
+constexpr i32 referenceWidth=1460, nominalWidth=800;
+constexpr i32 logical(i32 physical) {
+    return (physical*nominalWidth+referenceWidth/2)/referenceWidth;
+}
+constexpr i32 queueHeight=logical(100);
+constexpr i32 groupLeft=logical(185)-logical(7);
+constexpr i32 groupRight=logical(1453)-logical(1274);
+constexpr i32 cardPitchNumerator=3963,cardPitchDenominator=100,cardPitchPhase=55; // measured 72.33 / 1.825
 constexpr BarLayout extendedLayout(Rect bar)
 {
     using namespace uilayout;
-    constexpr i32 controlWidth=48,controlHeight=36;
-    const Rect content=inset(bar,{4,3,4,3});
+    // y=0 group/card top; the reference base has no horizontal top inset.
+    // Keep a full native pixel gap on both sides even when 1px/1.825 rounds
+    // one of the edges to touch. Both groups retain their measured anchors.
+    const Rect content=inset(bar,{logical(7),0,logical(7),logical(8)});
     const auto columns=arrange(content,Axis::Row,
-        std::array{fixed(2*controlWidth),fill(),fixed(2*controlWidth)},1);
+        std::array{fixed(groupLeft),fill(),fixed(groupRight)},logical(1));
     const auto timeline=arrange(columns[1],Axis::Column,
-        std::array{fixed(54),fill()},1);
+        std::array{fixed(queueHeight),fill()},logical(2));
     const auto controls=[&](Rect group) constexpr {
-        const auto rows=arrange(inset(group,{0,1,0,0}),Axis::Column,
-            std::array{fixed(controlHeight),fixed(controlHeight)},2);
-        return std::array{slot(rows[0],controlWidth,0,0),slot(rows[0],controlWidth,0,1),
-                          slot(rows[1],controlWidth,0,0),slot(rows[1],controlWidth,0,1)};
+        const auto rows=arrange(inset(group,{logical(4),logical(4),logical(4),logical(4)}),
+            Axis::Column,std::array{fill(),fill()},logical(1));
+        auto top=arrange(rows[0],Axis::Row,std::array{fill(),fill()},0);
+        auto bottom=arrange(rows[1],Axis::Row,std::array{fill(),fill()},0);
+        return std::array{top[0],top[1],bottom[0],bottom[1]};
     };
     const auto left=controls(columns[0]),right=controls(columns[2]);
-    const auto placement=anchor(bar,408,controlHeight,Align::Center,Align::Center);
+    const auto placement=anchor(bar,408,36,Align::Center,Align::Center);
     const auto placementButtons=arrange(placement,Axis::Row,std::array{fixed(198),fixed(198)},12);
     return {true,bar,timeline[0],timeline[1],
         {bar.x,bar.y,0,0},{bar.x,bar.y,0,0},
         left[0],left[1],left[2],left[3],right[1],right[2],right[3],
-        placementButtons[0],placementButtons[1]};
+        placementButtons[0],placementButtons[1],columns[0],columns[2],right[0]};
 }
 constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
 {
@@ -51,16 +64,17 @@ constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
             {624,561,18,17},{624,580,18,17},
             {54,561,48,36},{105,561,48,36},{3,561,48,36},{156,561,48,36},
             {645,561,48,36},{696,561,48,36},{747,561,48,36},
-            {213,560,198,36},{419,560,198,36}};
+            {213,560,198,36},{419,560,198,36},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
     return extendedLayout({0,556,width,(actualHeight?actualHeight:platform::kBattleCanvasHeight)-556});
 }
 
-constexpr i32 cardWidth(bool extended) { return extended?39:65; }
-// The extended cards have their own dark outer pixel and gold inner trim,
-// so no additional blank pixel is needed between adjacent rectangular cards.
+constexpr i32 cardWidth(bool extended) { return extended?logical(72):65; }
+// The extended slot pitch is fractional in logical coordinates; the
+// compact layout retains its original integer gap.
 constexpr i32 cardGap(bool extended) { return extended?0:2; }
 constexpr i32 maxSlots(bool extended,Rect region) {
-    return uilayout::capacity(region.width,cardWidth(extended),cardGap(extended));
+    return extended?uilayout::pacedCapacity(region.width,cardWidth(true),cardPitchNumerator,cardPitchDenominator,cardPitchPhase)
+                   :uilayout::capacity(region.width,cardWidth(false),cardGap(false));
 }
 constexpr i32 maxSlots(bool extended) { return maxSlots(extended,layout(extended).queue); }
 constexpr i32 pageStart(bool extended,Rect region,i32 requested,i32 count) {
@@ -75,20 +89,28 @@ struct Cards {
     Rect region;
     i32 start,count,width,firstX;
     constexpr i32 gap() const { return cardGap(extended); }
-    constexpr Rect card(i32 slot) const { return uilayout::slot(region,width,gap(),slot); }
+    constexpr Rect card(i32 slot) const {
+        return extended?uilayout::pacedSlot(region,width,cardPitchNumerator,cardPitchDenominator,slot,cardPitchPhase)
+                       :uilayout::slot(region,width,gap(),slot);
+    }
     constexpr Rect portrait(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+2,c.width-4,c.height-20}
+        return extended ? Rect{c.x+2,c.y+2,c.width-4,logical(67)-logical(4)}
                         : Rect{c.x+2,c.y+1,32,c.height-2};
     }
     constexpr Rect flagBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+c.height-16,0,0}
+        return extended ? Rect{c.x+2,c.y+logical(75),0,0}
                         : Rect{c.x+35,c.y+1,c.width-37,18};
+    }
+    constexpr Rect healthBox(i32 slot) const {
+        const Rect c=card(slot);
+        return extended?Rect{c.x+2,c.y+logical(67),c.width-4,logical(75)-logical(67)}
+                       :Rect{c.x,c.y,0,0};
     }
     constexpr Rect countBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+c.height-16,c.width-4,14}
+        return extended ? Rect{c.x+2,c.y+logical(75),c.width-4,logical(95)-logical(75)}
                         : Rect{c.x+35,c.y+20,c.width-37,11};
     }
 };

@@ -43,7 +43,7 @@ i32 windowMargin();
 // Visible combat alone may extend the real source canvas; width and all
 // original 800x600 game coordinates remain unchanged.
 constexpr i32 kLegacyCanvasHeight = 600;
-constexpr i32 kBattleCanvasHeight = 640;
+constexpr i32 kBattleCanvasHeight = 641;
 i32 windowHeight();
 bool setWindowHeight(i32 height);
 // The display changed its shape. The margins are the old ones until the game

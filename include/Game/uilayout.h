@@ -79,5 +79,23 @@ constexpr Rect slot(Rect area,i32 cell,i32 gap,i32 index) {
     if(index<0 || index>=capacity(area.width,cell,gap)) return {area.x,area.y,0,0};
     return {area.x+index*(cell+gap),area.y,cell,area.height};
 }
+// Fixed rational pitch mapped to native integer pixel boundaries. Each cell
+// retains the same native pixel size, independently of population or page.
+// Rounding the cumulative position prevents spacing error from accumulating.
+constexpr i32 pacedOffset(i32 index,i32 numerator,i32 denominator,i32 phase=0) {
+    return static_cast<i32>((static_cast<i64>(index)*numerator+denominator/2+phase)/denominator);
+}
+constexpr i32 pacedCapacity(i32 length,i32 cell,i32 numerator,i32 denominator,i32 phase=0) {
+    if(cell<=0 || denominator<=0 || numerator<static_cast<i64>(cell)*denominator || length<cell) return 0;
+    i32 count=0;
+    while(pacedOffset(count,numerator,denominator,phase)<=length-cell) ++count;
+    return count;
+}
+constexpr Rect pacedSlot(Rect area,i32 cell,i32 numerator,i32 denominator,i32 index,i32 phase=0) {
+    if(index<0 || index>=pacedCapacity(area.width,cell,numerator,denominator,phase))
+        return {area.x,area.y,0,0};
+    return {area.x+pacedOffset(index,numerator,denominator,phase),area.y,cell,area.height};
+}
+
 }
 #endif
