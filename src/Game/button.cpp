@@ -6,6 +6,7 @@
 #include "nativesprite.h"
 #include "Platform/BattleLayer.h"
 #include "Game/battlebuttonskin.h"
+#include "Game/battlepanelpaint.h"
 #include "inputmgr.h"
 #include "global.h"
 #include "kb.h"
@@ -334,14 +335,10 @@ void button::Draw() const
             auto* leather=ResourceManager::GetBitmap816("diboxbck.pcx");
             const bool drawn=battlebutton::draw(buttonIcon,frame,leather,screen,{dx,dy,width,height});
             if(drawn && layer.active && leather) {
-                const auto r=battlelayer::gridCell(m_battleCell);
-                Bitmap16Bit tile(r.width,r.height);
-                if(battlebutton::draw(buttonIcon,frame,leather,&tile,{0,0,r.width,r.height})) {
-                    layer.remember(screen,{dx,dy,width,height});
-                    layer.artwork(tile,r);
-                }
+                if(battlepaint::buttonTile(layer,m_battleCell,buttonIcon,frame,leather))
+                    layer.copyTo(screen,layer.geometry.gridCell(m_battleCell));
             }
-            if(layer.active && !leather)layer.fill(battlelayer::gridCell(m_battleCell),0);
+            if(layer.active && !leather)layer.fill(layer.geometry.gridCell(m_battleCell),0);
             ResourceManager::Dispose(leather);
             if(!drawn)return;
         } else if (!nativesprite::drawWhole(buttonIcon,frame,screen,{dx,dy,width,height})) return;

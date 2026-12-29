@@ -393,7 +393,7 @@ void heroWindow::ShowWidgets(i32 lowId, i32 highId) const
                                     top + current->height - 1));
         }
     }
-    area.Clip(SLimitData(0, 0, SCREEN_WIDTH - 1, canvasHeight() - 1));
+    area.Clip(SLimitData(-gpWindowManager->screenBitmap->GetMargin(), 0, SCREEN_WIDTH + gpWindowManager->screenBitmap->GetMargin() - 1, canvasHeight() - 1));
     if (!area.IsEmpty())
         gpWindowManager->UpdateScreen(area);
 }

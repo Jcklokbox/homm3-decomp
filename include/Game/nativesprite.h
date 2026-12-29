@@ -14,7 +14,7 @@ namespace nativesprite {
 inline bool drawWhole(const CSprite* sprite,i32 frame,Bitmap16Bit* dest,Rect box)
 {
     if (!sprite || !dest || frame<0 || frame>=sprite->GetNumFrames() ||
-        box.width<=0 || box.height<=0 || box.x<0 || box.y<0 ||
+        box.width<=0 || box.height<=0 || box.x<-dest->GetMargin() || box.y<0 ||
         box.x+box.width>dest->GetWidth()+dest->GetMargin() || box.y+box.height>dest->GetHeight())
         return false;
     const i32 w=sprite->GetWidth(),h=sprite->GetHeight();

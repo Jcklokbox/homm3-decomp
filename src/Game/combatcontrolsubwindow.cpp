@@ -13,6 +13,7 @@
 #include "nativecombatframe.h"
 #include "Platform/BattleLayer.h"
 #include "Game/battlebuttonskin.h"
+#include "Game/battlepanelpaint.h"
 #include "nativebitmap.h"
 #include "language.h"
 #include "bitmap16.h"
@@ -63,8 +64,10 @@ public:
         bitmapBackedTextWidget::Draw();
         auto& layer=battlelayer::panel();
         if(layer.active) {
-            layer.remember(gpWindowManager->screenBitmap,widgetRect(*this));
-            layer.logTrim();
+            auto* leather=ResourceManager::GetBitmap816("diboxbck.pcx");
+            battlepaint::log(layer,leather,Font,Text.c_str());
+            layer.copyTo(gpWindowManager->screenBitmap,layer.geometry.logBox());
+            ResourceManager::Dispose(leather);
         } else battleFrame(gpWindowManager->screenBitmap,widgetRect(*this),false,2);
     }
 };
@@ -101,8 +104,8 @@ void paintCount(Bitmap16Bit* screen,uilayout::Rect box,uilayout::Rect meter,u16 
 class TExtendedCombatBar : public bitmapBorder {
     Bitmap816* leather;
 public:
-    TExtendedCombatBar(i32 height)
-        : bitmapBorder(0,0,SCREEN_WIDTH,height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
+    TExtendedCombatBar(queuecard::Rect r)
+        : bitmapBorder(r.x,0,r.width,r.height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
                        "cbar.pcx",widget::BITMAP_BORDER),
           leather(ResourceManager::GetBitmap816("diboxbck.pcx")) {}
     ~TExtendedCombatBar() override { battlelayer::panel().clear(); ResourceManager::Dispose(leather); }
@@ -114,13 +117,11 @@ public:
         const auto empty=bar.unusedControl;
         battlebutton::draw(nullptr,0,leather,screen,empty);
         auto& layer=battlelayer::panel();
-        if (dst.x==0 && dst.y==battlelayer::board && dst.width==battlelayer::nativeW &&
+        if (dst.y==battlelayer::board && dst.width==screen->CanvasWidth() &&
             dst.height==battlelayer::nativeH+battlelayer::topClear && !std::getenv("HOMM3_NATIVE_BELT")) {
-            layer.begin(screen);
-            const auto r=battlelayer::gridCell(4);
-            Bitmap16Bit tile(r.width,r.height);
-            if(leather && battlebutton::draw(nullptr,0,leather,&tile,{0,0,r.width,r.height}))
-                layer.artwork(tile,r);
+            battlepaint::begin(layer,*screen,leather,{dst.width,dst.x});
+            battlepaint::buttonTile(layer,4,nullptr,0,leather);
+            layer.copyTo(screen,layer.geometry.gridCell(4));
         } else {
             layer.clear();
             battleFrame(screen,bar.leftGroup,false,2);
@@ -153,7 +154,7 @@ button* combatButton(queuecard::Rect r,i32 id,const char* def,bool extended,
     if (extended) placeNativeControl(item,r,id!=TCombatWindow::COMBAT_PLACEMENT_NEXT_ID
         && id!=TCombatWindow::COMBAT_END_PLACEMENT_ID);
     if (extended) {
-        const auto bar=queuecard::layout(true);
+        const auto bar=queuecard::screenLayout(true);
         const std::array cells{bar.surrender,bar.retreat,bar.options,bar.autoCombat,
                                bar.unusedControl,bar.cast,bar.wait,bar.defend};
         for(int i=0;i<8;++i)
@@ -175,8 +176,8 @@ type_combat_sub_window::type_combat_sub_window(
     m_rolloverWidget = NULL;
     Widgets.reserve(10);
 
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
-    bitmapBorder* background = bar.extended ? static_cast<bitmapBorder*>(new TExtendedCombatBar(bar.bar.height))
+    const auto bar=queuecard::screenLayout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
+    bitmapBorder* background = bar.extended ? static_cast<bitmapBorder*>(new TExtendedCombatBar(bar.bar))
         : new bitmapBorder(0,0,SCREEN_WIDTH,bar.bar.height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
                            background_sprite_name,widget::BITMAP_BORDER);
     if (gpCombatManager->iPlayer[gpCombatManager->currControl] >= 0)
@@ -284,7 +285,7 @@ void type_combat_sub_window::DisableAllButtons()
     ParentWindow->WidgetSetStatus(TCombatWindow::COMBAT_DEFEND_ID,
                                     widget::WIDGET_DIMMED_NODRAW);
     ParentWindow->DrawWindow(false);
-    gpWindowManager->UpdateScreen(X, Y, Width, Height);
+    gpWindowManager->UpdateScreen(-screenMargin(), Y, canvasWidth(), Height);
 }
 
 // A queue entry is a native army portrait and a separate amount field.
@@ -317,8 +318,12 @@ class TCombatQueueWidget : public bitmapBorder {
     bool showCards=false;
 
     queuecard::Rect Region() const { return {x,y,width,height}; }
-    i32 Capacity() const { return queuecard::maxSlots(extended,Region()); }
-    queuecard::Cards Cards() const { return queuecard::cards(extended,Region(),static_cast<i32>(entries.size()),page); }
+    i32 Capacity() const { return extended?battlelayer::Geometry{canvasWidth(),-screenMargin()}.capacity():queuecard::maxSlots(false,Region()); }
+    queuecard::Cards Cards() const {
+        if(!extended)return queuecard::cards(false,Region(),static_cast<i32>(entries.size()),page);
+        return {true,Region(),page,std::clamp(static_cast<i32>(entries.size())-page,0,Capacity()),queuecard::cardWidth(true),Region().x};
+    }
+    i32 LimitPage(i32 requested) const {return std::clamp(requested,0,std::max(0,static_cast<i32>(entries.size())-Capacity()));}
     queuecard::Rect absolute(queuecard::Rect rect) const {
         rect.x+=parentWindow->x; rect.y+=parentWindow->y;
         return rect;
@@ -407,7 +412,7 @@ public:
         if (next==entries) return false;
         if (next.empty() || entries.empty() || next.front().stack!=entries.front().stack) page=0;
         entries=std::move(next);
-        page=queuecard::pageStart(extended,Region(),page,static_cast<i32>(entries.size()));
+        page=LimitPage(page);
         return true;
     }
     bool Empty() const { return entries.empty(); }
@@ -415,12 +420,16 @@ public:
     bool Previous() const { return page>0; }
     bool Next() const { return page+Capacity()<static_cast<i32>(entries.size()); }
     bool Scroll(i32 delta) {
-        const i32 next=queuecard::pageStart(extended,Region(),page+delta*Capacity(),static_cast<i32>(entries.size()));
+        const i32 next=LimitPage(page+delta*Capacity());
         if (next==page) return false;
         page=next; return true;
     }
     const army* ArmyAt(i32 sx,i32 sy) const {
-        const i32 slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
+        i32 slot=-1;
+        if(extended) {
+            const battlelayer::Geometry g{canvasWidth(),-screenMargin()};
+            for(i32 i=0;i<Cards().count;++i)if(g.logical(g.card(i)).contains(sx,sy)){slot=i;break;}
+        } else slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
         if (!showCards || !(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
         const Entry& e=entries[page+slot];
         return e.stack && e.stack->armyType==e.type && e.stack->numTroops>0
@@ -441,6 +450,16 @@ public:
         for (i32 i=0;i<cards.count;++i) {
             const Entry& e=entries[cards.start+i];
             const auto card=absolute(cards.card(i));
+            if(hd){
+                const auto theme=combatTheme();
+                const u16 team=e.player>=0 && e.player<kNumPlayers
+                    ?gPlayerPalette->Palette[e.player*32+15]:theme.neutral;
+                battlepaint::card(layer,i,borderBitmap,portraits,countFont,roundFont,
+                    {e.type+CREATURE_PORTRAIT_FIRST_FRAME,e.count,e.round,e.hp,e.maxHp,team,e.current,
+                     language::Tr("combat.queue.round"),e.stack?e.stack->GetName():nullptr});
+                layer.copyTo(screen,layer.geometry.card(i));
+                continue;
+            }
             if (!hd) DrawCard(card,screen,e.current);
             if (extended && !hd) battleFrame(screen,card,e.current,2);
             if (!e.stack) {
@@ -501,7 +520,7 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
 {
     std::vector<widget*> new_widgets;
 
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
+    const auto bar=queuecard::screenLayout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     m_extended=bar.extended;
     const auto makeLog=[&](auto* logType) {
         using Log=std::remove_pointer_t<decltype(logType)>;
@@ -614,7 +633,7 @@ void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool upda
     if (m_logScrollUpButton) m_logScrollUpButton->Draw();
     if (m_logScrollDownButton) m_logScrollDownButton->Draw();
 
-    const auto bar=queuecard::layout(m_extended,ParentWindow->width,ParentWindow->height);
+    const auto bar=queuecard::screenLayout(m_extended,ParentWindow->width,ParentWindow->height);
     const i32 left=std::min(bar.queue.x,bar.log.x),right=m_extended?bar.queue.x+bar.queue.width:bar.logUp.x+bar.logUp.width;
     gpWindowManager->UpdateScreen(left+ParentWindow->x,bar.bar.y+ParentWindow->y,right-left,bar.bar.height);
     m_queueDirty=false;
@@ -651,7 +670,7 @@ TCombatPlacementSubWindow::TCombatPlacementSubWindow(heroWindow* parent)
     std::vector<widget*> new_widgets;
 
     // Ending placement uses the same number as DIALOG_RETURN_OK.
-    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
+    const auto bar=queuecard::screenLayout(parent->height>SCREEN_HEIGHT,parent->width,parent->height);
     widget* new_widget = combatButton(bar.placementNext,TCombatWindow::COMBAT_PLACEMENT_NEXT_ID,"ICM011.def",bar.extended,
         button::eButtonNormal,button::eButtonSelected,KEYCODE_SPACE);
     new_widget->set_help_text(

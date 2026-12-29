@@ -29,7 +29,7 @@ def sprite(n):
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 with tempfile.TemporaryDirectory(prefix='homm3-diag-fixture-') as t:
     root=Path(t);game=root/'game';data=game/'Data';data.mkdir(parents=True)
-    lod(data/'h3sprite.lod',[(f'icm00{i}.def',71,sprite(i)) for i in range(1,8)])
+    lod(data/'h3sprite.lod',[(f'icm00{i}.def',71,sprite(i)) for i in range(1,8)]+[('twcrport.def',71,sprite(8))])
     lod(data/'h3ab_spr.lod',[])
     texture=bytes(10+(i%16==0) for i in range(256))
     lod(data/'h3bitmap.lod',[('diboxbck.pcx',16,struct.pack('<3I',len(texture),16,16)+texture+bytes(palette))])
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='homm3-diag-fixture-') as t:
     print(result.stdout,result.stderr)
     assert result.returncode==0,result.returncode
     assert out.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
-    assert struct.unpack('>II',out.read_bytes()[16:24])==(1460,646)
+    assert struct.unpack('>II',out.read_bytes()[16:24])==(1752,646)
     assert {p.name:sha(p)for p in data.iterdir()}==before
     if len(sys.argv)>2:Path(sys.argv[2]).write_bytes(out.read_bytes())
-    print('Seven synthetic original DEFs × four states decoded by actual runtime; one PNG, archives unchanged.')
+    print('Seven synthetic button DEFs × four states plus synthetic portrait DEF, full SDL panel PNG; archives unchanged.')

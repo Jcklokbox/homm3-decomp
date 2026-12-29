@@ -17,8 +17,11 @@ constexpr Rect fitWhole(Rect source,Rect content) {
 // Genuine local leather fills only the aspect-fit margin. The DEF
 // already carries its raised/shadowed bevel; rendering a new border around
 // that baked frame would duplicate the contour and reduce the icon.
+constexpr Rect artworkBox(Rect cell,bool design) {
+    return uilayout::anchor(cell,design?84:46,design?63:35,uilayout::Align::Center,uilayout::Align::Center);
+}
 inline bool draw(const CSprite* sprite,i32 state,Bitmap816* leather,Bitmap16Bit* dest,
-                 Rect cell)
+                 Rect cell, bool design=false)
 {
     if(!dest||cell.width<=0||cell.height<=0)return false;
     if(leather)drawFittedNativeBitmap(leather,dest,{cell.x,cell.y,cell.width,cell.height},0,0);
@@ -26,7 +29,10 @@ inline bool draw(const CSprite* sprite,i32 state,Bitmap816* leather,Bitmap16Bit*
         dest->Darken(cell.x,cell.y,cell.width,cell.height);
         return true;
     }
-    const auto fit=fitWhole({0,0,sprite->GetWidth(),sprite->GetHeight()},battlelayer::buttonContent(cell));
+    // Fixed authored footprint, independent of the larger button/hitbox.
+    // Keep full frame (including edge-touching shield), never split it.
+    const auto footprint=artworkBox(cell,design);
+    const auto fit=fitWhole({0,0,sprite->GetWidth(),sprite->GetHeight()},footprint);
     return nativesprite::drawWhole(sprite,state,dest,fit);
 }
 }

@@ -5,6 +5,7 @@
 #include "uilayout.h"
 #include "nativespritepixels.h"
 #include "Platform/Window.h"
+#include "ResourceManager/screen.h"
 #include "Platform/BattleLayer.h"
 #include <algorithm>
 
@@ -36,34 +37,17 @@ constexpr i32 cardPitchNumerator=3963,cardPitchDenominator=100,cardPitchPhase=55
 constexpr BarLayout extendedLayout(Rect bar)
 {
     using namespace uilayout;
-    // Keep a full native pixel gap on both sides even when 1px/1.825 rounds
-    // one of the edges to touch. Both groups retain their measured anchors.
-    const Rect content=inset(bar,{logical(7),battlelayer::topClear,logical(7),logical(8)});
-    const auto columns=arrange(content,Axis::Row,
-        std::array{fixed(groupLeft),fill(),fixed(groupRight)},logical(1));
-    const auto timeline=arrange(columns[1],Axis::Column,
-        std::array{fixed(queueHeight),fill()},logical(2));
-    const auto controls=[&](Rect group,int start) constexpr {
-        std::array<Rect,4> result{};
-        const auto base=battlelayer::hitCell(start);
-        for(int k=0;k<4;++k) {
-            auto cell=battlelayer::hitCell(start+k);
-            const auto designGroup=start==0?battlelayer::left:battlelayer::right;
-            cell.x=group.x+(base.x-logical(designGroup.x))+(cell.x-base.x);
-            cell.y=group.y+(base.y-battlelayer::field)+(cell.y-base.y);
-            // Additional logical height in nonstandard test layouts does
-            // not resize the controls or collapse their intentional gap.
-            result[k]=cell;
-        }
-        return result;
-    };
-    const auto left=controls(columns[0],0),right=controls(columns[2],4);
+    const battlelayer::Geometry geometry{bar.width,bar.x};
+    const auto l=geometry.logical(geometry.left()),r=geometry.logical(geometry.right());
+    const auto queue=geometry.logical(geometry.queueBox()),log=geometry.logical(geometry.logBox());
+    const std::array left{geometry.hitCell(0),geometry.hitCell(1),geometry.hitCell(2),geometry.hitCell(3)};
+    const std::array right{geometry.hitCell(4),geometry.hitCell(5),geometry.hitCell(6),geometry.hitCell(7)};
     const auto placement=anchor(bar,408,36,Align::Center,Align::Center);
     const auto placementButtons=arrange(placement,Axis::Row,std::array{fixed(198),fixed(198)},12);
-    return {true,bar,timeline[0],timeline[1],
+    return {true,bar,queue,log,
         {bar.x,bar.y,0,0},{bar.x,bar.y,0,0},
         left[0],left[1],left[2],left[3],right[1],right[2],right[3],
-        placementButtons[0],placementButtons[1],columns[0],columns[2],right[0]};
+        placementButtons[0],placementButtons[1],l,r,right[0]};
 }
 constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
 {
@@ -74,6 +58,11 @@ constexpr BarLayout layout(bool extended,i32 width=800,i32 actualHeight=0)
             {645,561,48,36},{696,561,48,36},{747,561,48,36},
             {213,560,198,36},{419,560,198,36},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
     return extendedLayout({0,556,width,(actualHeight?actualHeight:platform::kBattleCanvasHeight)-556});
+}
+
+inline BarLayout screenLayout(bool extended,i32 width=800,i32 height=0) {
+    if(!extended)return layout(false,width,height);
+    return extendedLayout({-screenMargin(),556,width+2*screenMargin(),(height?height:platform::kBattleCanvasHeight)-556});
 }
 
 constexpr i32 cardWidth(bool extended) { return extended?logical(72):65; }
@@ -98,7 +87,7 @@ struct Cards {
     i32 start,count,width,firstX;
     constexpr i32 gap() const { return cardGap(extended); }
     constexpr Rect card(i32 slot) const {
-        return extended?uilayout::pacedSlot(region,width,cardPitchNumerator,cardPitchDenominator,slot,cardPitchPhase)
+        return extended?Rect{region.x+(battlelayer::standard.px(battlelayer::standard.card(slot).x)-battlelayer::standard.px(battlelayer::standard.queueBox().x)),region.y,cardWidth(true),region.height}
                        :uilayout::slot(region,width,gap(),slot);
     }
     constexpr Rect portrait(i32 slot) const {

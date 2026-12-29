@@ -13,39 +13,59 @@ constexpr int W=1460,H=156, nativeW=800,nativeH=85,board=556,topClear=2,field=bo
 // Reclaim the removed decorative perimeter for real button area.
 // Approved HTML box dimensions; the removed outer perimeter stays absent,
 // but its surrounding empty margin is retained as neutral leather.
-constexpr Rect left{7,0,178,148}, right{1274,0,179,148}, logBox{186,102,1087,46};
-// Each border, free inset and gap owns its own pixels. The whole
-// DEF is a content image, not a nine-slice skin.
-// One pixel of actual free padding/gap, in addition to the group frame.
-// The original DEF owns its own baked button bevel; no decorative ring.
-constexpr int groupBorder=4,groupPadding=1,buttonGap=1;
-constexpr Rect gridCell(int i) {
-    const Rect group=i<4?left:right;
-    constexpr int inset=groupBorder+groupPadding;
-    const int innerW=group.width-2*inset,innerH=group.height-2*inset;
-    const int firstW=(innerW-buttonGap+1)/2,firstH=(innerH-buttonGap+1)/2;
-    const bool leftCell=!(i%2),topCell=i%4<2;
-    return {group.x+inset+(leftCell?0:firstW+buttonGap),group.y+inset+(topCell?0:firstH+buttonGap),
-            leftCell?firstW:innerW-buttonGap-firstW,topCell?firstH:innerH-buttonGap-firstH};
-}
+// One fixed-height, responsive control/fill/control layout. Coordinates
+// in the high resolution raster are relative to the *available* canvas.
+// Conversion rounds each edge once; logical hitboxes use the same edges.
+constexpr int groupBorder=3,groupPadding=2,buttonGap=3;
+constexpr int designFor(int width) {return (width*W+nativeW/2)/nativeW;}
+struct Geometry {
+    int width=nativeW,origin=0;
+    constexpr int designWidth() const {return designFor(width);}
+    constexpr auto columns() const {
+        return uilayout::arrange({3,0,designWidth()-6,152},uilayout::Axis::Row,
+            std::array{uilayout::fixed(186),uilayout::fill(),uilayout::fixed(186)},1);
+    }
+    constexpr auto center() const {
+        return uilayout::arrange(columns()[1],uilayout::Axis::Column,
+            std::array{uilayout::fixed(100),uilayout::fill()},2);
+    }
+    constexpr Rect left() const {return columns()[0];}
+    constexpr Rect right() const {return columns()[2];}
+    constexpr Rect queueBox() const {return center()[0];}
+    constexpr Rect logBox() const {return center()[1];}
+    constexpr Rect gridCell(int i) const {
+        const Rect group=i<4?left():right();
+        constexpr int inset=groupBorder+groupPadding;
+        const int innerW=group.width-2*inset,innerH=group.height-2*inset;
+        const int firstW=(innerW-buttonGap+1)/2,firstH=(innerH-buttonGap+1)/2;
+        const bool lc=!(i%2),tc=i%4<2;
+        return {group.x+inset+(lc?0:firstW+buttonGap),group.y+inset+(tc?0:firstH+buttonGap),
+            lc?firstW:innerW-buttonGap-firstW,tc?firstH:innerH-buttonGap-firstH};
+    }
+    constexpr Rect card(int slot) const {
+        return {queueBox().x+(48+slot*(72*64+21)+32)/64,0,72,100};
+    }
+    constexpr int capacity() const {
+        int n=0;while(card(n).x+card(n).width<=queueBox().x+queueBox().width)++n;return n;
+    }
+    constexpr int px(int x) const {return (x*nativeW+W/2)/W;}
+    constexpr Rect logical(Rect r) const {
+        return {origin+px(r.x),field+px(r.y),px(r.x+r.width)-px(r.x),px(r.y+r.height)-px(r.y)};
+    }
+    constexpr Rect hitCell(int i) const {return logical(gridCell(i));}
+    constexpr int nx(int x) const {return std::min(width-1,(2*x+1)*nativeW/(2*W));}
+};
+constexpr Geometry standard{};
+constexpr Rect left=standard.left(),right=standard.right(),logBox=standard.logBox();
+constexpr Rect gridCell(int i) {return standard.gridCell(i);}
 constexpr Rect buttonContent(Rect cell) {return cell;}
-constexpr Rect card(int slot) {
-    // Chromium stores the .33 gap as 21/64 of a pixel.
-    return {186+(48+slot*(72*64+21)+32)/64,0,72,100};
-}
+constexpr Rect card(int slot) {return standard.card(slot);}
 constexpr bool same(Rect a,Rect b) {
     return a.x==b.x && a.y==b.y && a.width==b.width && a.height==b.height;
 }
-constexpr Rect hitCell(int i) {
-    const auto r=gridCell(i);
-    const auto px=[](int x){return (x*nativeW+W/2)/W;};
-    const auto py=px; // uniform game scaling, round at the outer edge only
-    return {px(r.x),field+py(r.y),px(r.x+r.width)-px(r.x),py(r.y+r.height)-py(r.y)};
-}
-// The paint and pointer own the same complete button box. Content
-// is inset strictly inside that box and all artwork is fitted to it.
+constexpr Rect hitCell(int i) {return standard.hitCell(i);}
 constexpr Rect art(int i) {return gridCell(i);}
-constexpr int nx(int x) { return (2*x+1)*nativeW/(2*W); }
+constexpr int nx(int x) {return standard.nx(x);}
 constexpr int ny(int y) { return (2*y+1)*nativeH/(2*H); }
 constexpr u32 argb(u16 s) {
     return 0xff000000u | (((s>>11)*255u/31)<<16) | ((((s>>5)&63)*255u/63)<<8) | ((s&31)*255u/31);
@@ -53,11 +73,13 @@ constexpr u32 argb(u16 s) {
 struct Layer {
     std::vector<u32> paint, output;
     std::vector<u16> baseline;
+    Geometry geometry{};
+    int rasterWidth() const {return geometry.designWidth();}
     bool active=false,dirty=false;
     void clear() {active=false;}
     void fill(Rect r,u32 c) {
         for(int y=r.y;y<r.y+r.height;++y)
-            std::fill_n(paint.data()+y*W+r.x,r.width,c);
+            std::fill_n(paint.data()+y*rasterWidth()+r.x,r.width,c);
         dirty=true;
     }
     template<std::size_t N> void trim(Rect r,const u32 (&colors)[N],bool bottomFirst=false) {
@@ -73,48 +95,56 @@ struct Layer {
     // Snapshot only areas owned by a widget just drawn. A dialog, cursor,
     // fade, chat input or focus ring painted later must win at presentation.
     template<class Screen> void remember(Screen* screen,Rect r) {
-        if(!active || r.x<0 || r.y<field || r.x+r.width>nativeW || r.y+r.height>field+nativeH) return;
+        if(!active || r.x<geometry.origin || r.y<field || r.x+r.width>geometry.origin+geometry.width || r.y+r.height>field+nativeH) return;
         for(int y=r.y;y<r.y+r.height;++y)
-            std::copy_n(screen->GetMap(r.x,y),r.width,baseline.data()+(y-field)*nativeW+r.x);
+            std::copy_n(screen->GetMap(r.x,y),r.width,baseline.data()+(y-field)*geometry.width+r.x-geometry.origin);
         dirty=true;
     }
-    template<class Screen> void begin(Screen* screen) {
+    template<class Screen> void begin(Screen* screen,Geometry g={}) {
+        geometry=g;
         active=true;
-        paint.assign(W*H,0);
-        output.resize(W*H);
-        baseline.resize(nativeW*nativeH);
-        remember(screen,{0,field,nativeW,nativeH});
+        paint.assign(rasterWidth()*H,0);
+        output.resize(rasterWidth()*H);
+        baseline.resize(geometry.width*nativeH);
+        remember(screen,{geometry.origin,field,geometry.width,nativeH});
         // No enclosing frame: the underlying game owns the battlefield
         // perimeter. Only the independent widget groups have gold trim.
-        const u32 bevel[]={0xff423619,0xffa78942,0xffd2b460,0xffe1c982};
-        for(auto group:{left,right}) {
+        const u32 bevel[]={0xff423619,0xffa78942,0xffe1c982};
+        for(auto group:{geometry.left(),geometry.right()}) {
             // Explicitly own the free spacing pixels too. Sampling the
             // untouched native leather before buttons draw prevents the
             // quantized logical fallback from bleeding into the narrow
             // physical gaps at noninteger scale (especially FSR).
             for(int y=group.y;y<group.y+group.height;++y)
                 for(int x=group.x;x<group.x+group.width;++x)
-                    paint[y*W+x]=argb(*screen->GetMap(nx(x),field+ny(y)));
+                    paint[y*rasterWidth()+x]=argb(*screen->GetMap(geometry.origin+geometry.nx(x),field+ny(y)));
             trim(group,bevel,true);
-            // No shared separator and no panel-wide trim.
+            const int start=group.x==geometry.left().x?0:4;
+            const auto a=geometry.gridCell(start),b=geometry.gridCell(start+1),c=geometry.gridCell(start+2);
+            // One raised shared cross, not a second outline around artwork.
+            const u32 rail[]={0xff967542,0xffd5b76e,0xff6b4e2a};
+            for(int i=0;i<buttonGap;++i) {
+                fill({a.x+a.width+i,a.y,1,c.y+c.height-a.y},rail[i]);
+                fill({a.x,a.y+a.height+i,b.x+b.width-a.x,1},rail[i]);
+            }
         }
     }
     void logTrim() {
         const u32 edge[]={0xff140f09,0xff8b7039,0xffd9c17d,0xffad9251,0xff34261a};
-        trim(logBox,edge);
+        trim(geometry.logBox(),edge);
     }
     void queue(int count) {
-        fill({186,0,1087,100},0);
+        fill(geometry.queueBox(),0);
         const u32 edge[]={0xff110e09,0xffb79c60,0xffd1b570,0xffc2ae77};
-        for(int i=0;i<std::min(count,15);++i) {
-            auto r=card(i);
+        for(int i=0;i<std::min(count,geometry.capacity());++i) {
+            auto r=geometry.card(i);
             trim(r,edge);
             fill({r.x+4,95,64,1},0xffc5b67d);
         }
     }
     void health(int slot,int filled) {
-        if(slot<0 || slot>=15) return;
-        auto r=card(slot);
+        if(slot<0 || slot>=geometry.capacity()) return;
+        auto r=geometry.card(slot);
         fill({r.x+4,67,64,1},0xff396733);
         fill({r.x+4,68,64,5},0xff533c24);
         const u32 green[]={0xff229d37,0xff1f9334,0xff1c8830,0xff187e2c,0xff247531};
@@ -124,19 +154,29 @@ struct Layer {
     template<class Bitmap> void artwork(const Bitmap& bitmap,Rect r) {
         for(int y=r.y;y<r.y+r.height;++y) {
             auto row=bitmap.GetMap(0,y-r.y);
-            for(int x=0;x<r.width;++x) paint[y*W+r.x+x]=argb(row[x]);
+            for(int x=0;x<r.width;++x) paint[y*rasterWidth()+r.x+x]=argb(row[x]);
         }
         dirty=true;
+    }
+    template<class Screen> void copyTo(Screen* screen,Rect design) {
+        const auto r=geometry.logical(design);
+        for(int y=0;y<r.height;++y)for(int x=0;x<r.width;++x) {
+            const int sx=design.x+std::min(design.width-1,(2*x+1)*design.width/(2*r.width));
+            const int sy=design.y+std::min(design.height-1,(2*y+1)*design.height/(2*r.height));
+            const u32 c=paint[sy*rasterWidth()+sx];
+            if(c>>24)*screen->GetMap(r.x+x,r.y+y)=static_cast<u16>(((c>>19)&31)<<11|((c>>10)&63)<<5|((c>>3)&31));
+        }
+        remember(screen,r);
     }
     bool compose(const u16* source,int pitch) {
         bool changed=dirty;
         for(int y=0;y<H;++y) {
             const int row=ny(y);
             const auto* actual=source+row*pitch;
-            const auto* expected=baseline.data()+row*nativeW;
-            for(int x=0;x<W;++x) {
-                const auto i=y*W+x;
-                const int q=nx(x);
+            const auto* expected=baseline.data()+row*geometry.width;
+            for(int x=0;x<rasterWidth();++x) {
+                const auto i=y*rasterWidth()+x;
+                const int q=geometry.nx(x);
                 const auto c=actual[q]==expected[q]?paint[i]:0u;
                 changed|=output[i]!=c;
                 output[i]=c;

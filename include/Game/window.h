@@ -56,7 +56,8 @@ public:
         // screen. Every other full-screen window stands between leather.
         WIDE_MAP = 0x10000,
         // A message or a question. The screen behind it stays as it is.
-        MESSAGE_BOX = 0x20000
+        MESSAGE_BOX = 0x20000,
+        WIDE_COMBAT = 0x40000
     };
     enum TStatus {
         NO_STATUS = 0,

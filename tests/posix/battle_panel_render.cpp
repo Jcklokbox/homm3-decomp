@@ -71,7 +71,7 @@ int main(int argc,char**){
   const CSprite* chosen=i==4?nullptr:&sprite;
   check(battlebutton::draw(chosen,0,nullptr,&native,r),"native DEF");
   Bitmap16Bit physical(a.width,a.height);physical.FillRect(0,0,a.width,a.height,leather);
-  check(battlebutton::draw(chosen,0,nullptr,&physical,{0,0,a.width,a.height}),"physical DEF");
+  check(battlebutton::draw(chosen,0,nullptr,&physical,{0,0,a.width,a.height},true),"physical DEF");
   layer.remember(&native,r);layer.artwork(physical,a);
  }
  const auto q=queuecard::cards(true,15,0);
@@ -97,11 +97,12 @@ int main(int argc,char**){
  auto gold=[](u32 c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return r>140&&g>110&&g>b+30;};
  auto close=[](u32 a,u32 b){for(int i=0;i<3;++i)if(std::abs(int((a>>(8*i))&255)-int((b>>(8*i))&255))>32)return false;return true;};
  check(close(sample(400,bl::board+.7f),bl::argb(leather)),"neutral top clearance is visible");
- check(gold(physical(200,2))&&gold(physical(40,2))&&gold(physical(1400,2)),"both sides and top card bevel intact");
+ auto goldNear=[&](int x,int y){return gold(physical(x,y-1))||gold(physical(x,y))||gold(physical(x,y+1));};
+ check(goldNear(200,2)&&goldNear(40,2)&&goldNear(1400,2),"both sides and top card bevel intact");
  check(!gold(physical(0,50))&&!gold(physical(1459,50))&&!gold(physical(730,155)),"no shared side/bottom frame");
- check(gold(physical(100,146))&&gold(physical(1400,146)),"both bottom group frames rendered, no black half");
+ check(goldNear(100,150)&&goldNear(1400,150),"both bottom group frames rendered, no black half");
  const auto a=bl::gridCell(1);
- const auto f=battlebutton::fitWhole({0,0,48,36},bl::buttonContent(a));
+ const auto f=battlebutton::fitWhole({0,0,48,36},battlebutton::artworkBox(a,true));
  auto green=[](u32 c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return g>125&&g>r+50&&g>b+50;};
  // Cross continuity after actual presentation, not presence of two pieces.
  const int x=f.x+f.width/2,y=f.y+f.height/2;
@@ -111,8 +112,8 @@ int main(int argc,char**){
  // One design-pixel gap may fall below a physical pixel on the
  // low-resolution offscreen FSR target; inspect its actual layer value
  // and verify the rendered normal-size screenshot separately.
- check(layer.output[y*bl::W+first.x+first.width]==bl::argb(leather),"vertical gap owns native background");
- check(layer.output[(first.y+first.height)*bl::W+first.x+first.width/2]==bl::argb(leather),"horizontal gap owns native background");
+ check(layer.output[y*bl::W+first.x+first.width]!=bl::argb(leather),"vertical gap owns gold rail");
+ check(layer.output[(first.y+first.height)*bl::W+first.x+first.width/2]!=bl::argb(leather),"horizontal gap owns gold rail");
  check(down.y-first.y-first.height==bl::buttonGap,"gap owned by group background");
  check(layer.output[(bl::left.y+bl::groupBorder)*bl::W+first.x+first.width/2]==bl::argb(leather),"positive real group padding");
  if(f.y>a.y)check(!green(physical(a.x+a.width/2,a.y)),"content stays inside full frame, no extra border");

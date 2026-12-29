@@ -187,7 +187,11 @@ void heroWindowManager::AddWindow(heroWindow* newWindow, i32 newPriority,
 
     // The window draws itself as it opens.
     const bool marginsWereOpen = Bitmap16Bit::marginsOpen;
-    if (newWindow->type & heroWindow::WIDE_MAP) {
+    if (newWindow->type & heroWindow::WIDE_COMBAT) {
+        // Combat retains its old board; only the bottom bar owns the margins.
+        CloseMargins();
+        Bitmap16Bit::marginsOpen = screenMargin() != 0;
+    } else if (newWindow->type & heroWindow::WIDE_MAP) {
         // A game that begins opens its map while the display still shows the
         // picture of the loading, and fades that out.
         if (screenMargin() && !marginsWereOpen) {
@@ -299,6 +303,8 @@ bool heroWindowManager::MarginsAreOpenWithout(const heroWindow* leaving, bool& m
         if (w->type & heroWindow::WIDE_MAP) {
             open = screenMargin() != 0;
             mapInStack = true;
+        } else if (w->type & heroWindow::WIDE_COMBAT) {
+            open = screenMargin() != 0;
         } else if (w->IsFullScreen()) {
             open = false;
         }
@@ -327,17 +333,24 @@ void heroWindowManager::OpenOrCloseMargins()
     if (!m_savedMargins)
         return;
     if (open) {
-        RestoreMargins();
+        // A battle has its own margin content; a saved adventure image
+        // must not overwrite the live controls. Combat is redrawn on return.
+        if(canvasHeight()!=platform::kBattleCanvasHeight) RestoreMargins();
     } else if (!mapInStack) {
         delete m_savedMargins;
         m_savedMargins = NULL;
     }
 }
 
-i32 heroWindowManager::PointerX(i32 x) const
+i32 heroWindowManager::PointerX(i32 x,i32 y) const
 {
-    if (!screenMargin() || Bitmap16Bit::marginsOpen)
+    if (!screenMargin()) return x;
+    if (Bitmap16Bit::marginsOpen) {
+        // Signed pointer coordinates belong to controls only below the board.
+        if (canvasHeight()==platform::kBattleCanvasHeight && y<556)
+            return std::clamp(x,0,SCREEN_WIDTH-1);
         return x;
+    }
     return x < 0 ? 0 : x >= SCREEN_WIDTH ? SCREEN_WIDTH - 1 : x;
 }
 

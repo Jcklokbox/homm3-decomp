@@ -144,7 +144,7 @@ public:
 
 TCombatWindow::TCombatWindow(bool do_placement)
     : heroWindow(0, 0, SCREEN_WIDTH, canvasHeight(),
-                 BACKDROP)
+                 BACKDROP | (canvasHeight()>SCREEN_HEIGHT ? WIDE_COMBAT : NORMAL))
 {
     g_combatWindow = this;
     m_chatWidget = NULL;
@@ -159,7 +159,7 @@ TCombatWindow::TCombatWindow(bool do_placement)
         75, 100, 520, 440, NULL,
         "medfont.fnt",
         font::CHAT, COMBAT_CHAT_TEXT_ID, font::BOTTOM_JUSTIFIED);
-    const auto bar=queuecard::layout(height>SCREEN_HEIGHT,width,height);
+    const auto bar=queuecard::screenLayout(height>SCREEN_HEIGHT,width,height);
     m_chatEdit = new CCombatChatEdit(
         bar.log.x,bar.log.y,bar.log.width,bar.log.height,CHAT_LINE_LIMIT,
         "",
