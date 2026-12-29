@@ -5,6 +5,7 @@
 #include "uilayout.h"
 #include "nativespritepixels.h"
 #include "Platform/Window.h"
+#include "Platform/BattleLayer.h"
 #include <algorithm>
 
 namespace queuecard {
@@ -23,8 +24,7 @@ struct BarLayout {
 };
 // Approved HTML at 1460x156 physical pixels, nominal source width 800.
 // Use measured edges rather than ratios of the previous V16 layout.
-// Native geometry is rounded once; the approved 85px content band
-// gains a 2px enclosing top rail after the V17 visual review.
+// The top border has zero height. Every panel child starts in this same box.
 constexpr i32 referenceWidth=1460, nominalWidth=800;
 constexpr i32 logical(i32 physical) {
     return (physical*nominalWidth+referenceWidth/2)/referenceWidth;
@@ -36,22 +36,26 @@ constexpr i32 cardPitchNumerator=3963,cardPitchDenominator=100,cardPitchPhase=55
 constexpr BarLayout extendedLayout(Rect bar)
 {
     using namespace uilayout;
-    // A two-pixel top trim sits above, not on top of, the group/card rows.
     // Keep a full native pixel gap on both sides even when 1px/1.825 rounds
     // one of the edges to touch. Both groups retain their measured anchors.
-    const Rect content=inset(bar,{logical(7),2,logical(7),logical(8)});
+    const Rect content=inset(bar,{logical(7),0,logical(7),logical(8)});
     const auto columns=arrange(content,Axis::Row,
         std::array{fixed(groupLeft),fill(),fixed(groupRight)},logical(1));
     const auto timeline=arrange(columns[1],Axis::Column,
         std::array{fixed(queueHeight),fill()},logical(2));
-    const auto controls=[&](Rect group) constexpr {
-        const auto rows=arrange(inset(group,{logical(4),logical(4),logical(4),logical(4)}),
-            Axis::Column,std::array{fill(),fill()},logical(1));
-        auto top=arrange(rows[0],Axis::Row,std::array{fill(),fill()},0);
-        auto bottom=arrange(rows[1],Axis::Row,std::array{fill(),fill()},0);
-        return std::array{top[0],top[1],bottom[0],bottom[1]};
+    const auto controls=[&](Rect group,int start) constexpr {
+        std::array<Rect,4> result{};
+        const auto base=battlelayer::hitCell(start);
+        for(int k=0;k<4;++k) {
+            auto cell=battlelayer::hitCell(start+k);
+            cell.x=group.x+2+(cell.x-base.x);
+            cell.y=group.y+2+(cell.y-base.y);
+            if (k>=2) cell.height=group.y+group.height-2-cell.y;
+            result[k]=cell;
+        }
+        return result;
     };
-    const auto left=controls(columns[0]),right=controls(columns[2]);
+    const auto left=controls(columns[0],0),right=controls(columns[2],4);
     const auto placement=anchor(bar,408,36,Align::Center,Align::Center);
     const auto placementButtons=arrange(placement,Axis::Row,std::array{fixed(198),fixed(198)},12);
     return {true,bar,timeline[0],timeline[1],

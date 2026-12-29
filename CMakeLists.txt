@@ -21,3 +21,11 @@ if(NOT HOMM3_PLATFORM MATCHES "^(Windows|Linux|Mac|Web|Switch)$")
 endif()
 project(Heroes3 LANGUAGES C CXX)
 include(cmake/game.cmake)
+
+# Standalone regression for the final physical-pixel combat UI pass.
+if(BUILD_TESTING)
+  add_executable(homm3_battle_layer_tests tests/posix/battle_layer.cpp)
+  target_include_directories(homm3_battle_layer_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  homm3_port_cpp(homm3_battle_layer_tests)
+  add_test(NAME battle_layer COMMAND homm3_battle_layer_tests)
+endif()

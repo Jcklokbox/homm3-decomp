@@ -21,6 +21,7 @@
 #endif
 
 #include <SDL3/SDL.h>
+#include "BattlePass.h"
 #include <zlib.h>
 
 #include <algorithm>
@@ -212,6 +213,7 @@ PerfReport g_performance;
 bool g_performanceContextDirty=false;
 SDL_Window* g_window = nullptr;
 SDL_Renderer* g_renderer = nullptr;
+battlelayer::Pass g_battlePass;
 SDL_Texture* g_texture = nullptr;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
 u32 g_cameraPeriodUs = 16667;
@@ -1020,6 +1022,7 @@ void shutdown()
     g_legacyTexture = nullptr;
     g_height = kHeight;
     g_screen.resize(static_cast<std::size_t>(width()) * height());
+    g_battlePass.close();
     if (g_renderer)
         SDL_DestroyRenderer(g_renderer);
     if (g_window)
@@ -1553,7 +1556,7 @@ bool isDue(std::uint64_t now)
     return false;
 }
 
-bool draw(const std::uint16_t* pixels)
+bool drawScene(const std::uint16_t* pixels)
 {
 #ifdef HOMM3_PIXEL_ART
     if (g_art) {
@@ -1571,6 +1574,17 @@ bool draw(const std::uint16_t* pixels)
     return SDL_UpdateTexture(g_texture, nullptr, pixels, screenPitch())
         && SDL_RenderClear(g_renderer)
         && SDL_RenderTexture(g_renderer, g_texture, nullptr, nullptr);
+}
+
+bool draw(const std::uint16_t* pixels)
+{
+    if (!drawScene(pixels)) return false;
+    if (height()==kBattleHeight && !g_battlePass.draw(g_renderer,pixels,width(),margin())) {
+        host::log("combat UI pass failed: %s",SDL_GetError());
+        battlelayer::panel().clear();
+        g_battlePass.close();
+    }
+    return true;
 }
 
 // Never pass a short CPU image to either SDL_UpdateTexture or GL upload.

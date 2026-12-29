@@ -4,6 +4,7 @@
 #include "border.h"
 #include "nativeskin.h"
 #include "nativesprite.h"
+#include "Platform/BattleLayer.h"
 #include "inputmgr.h"
 #include "global.h"
 #include "kb.h"
@@ -328,6 +329,18 @@ void button::Draw() const
     if (m_skinWhole) {
         if (!nativesprite::drawWhole(buttonIcon,frame,screen,{dx,dy,width,height}))
             return;
+        auto& layer=battlelayer::panel();
+        if (m_battleCell>=0 && m_battleCell<8 && layer.active) {
+            // Draw the same live frame directly in the CSS content box.
+            // Neither a stroke nor a second resampling covers its bevel.
+            const auto region=battlelayer::art(m_battleCell);
+            Bitmap16Bit tile(region.width,region.height);
+            tile.FillRect(0,0,region.width,region.height,0);
+            if (nativesprite::drawWhole(buttonIcon,frame,&tile,{0,0,region.width,region.height})) {
+                layer.remember(screen,{dx,dy,width,height});
+                layer.artwork(tile,region);
+            }
+        }
     } else {
         nativeskin::forEachSlice({0,0,buttonIcon->GetWidth(),buttonIcon->GetHeight()},
             {dx,dy,width,height}, m_skinEdgeX, m_skinEdgeY,

@@ -148,7 +148,7 @@ void cardGeometry()
     for (bool extended:{false,true}) {
         const auto layout=qc::layout(extended);
         check(layout.bar.x==0 && layout.bar.y==556 && layout.bar.width==800 &&
-              layout.bar.height==(extended?87:44),"battlefield y0..555 unchanged; explicit 600/643 control band");
+              layout.bar.height==(extended?85:44),"battlefield y0..555 unchanged; explicit 600/641 control band");
         std::vector<qc::Rect> regions{layout.surrender,layout.retreat,layout.options,layout.autoCombat,
             layout.cast,layout.wait,layout.defend,layout.queue};
         if(extended) regions.push_back(layout.log);
@@ -168,7 +168,7 @@ void cardGeometry()
             const int margin=(canvas-800)/2;
             for(auto r:regions) {
                 r.x+=margin;
-                check(inside(r,{0,0,canvas,extended?643:600}),"wide physical hit regions remain within canvas");
+                check(inside(r,{0,0,canvas,extended?641:600}),"wide physical hit regions remain within canvas");
             }
         }
         for (int entries=0;entries<=60;++entries) for(int page=-2;page<=65;++page) {
@@ -220,13 +220,13 @@ void composedLayout()
 {
     using namespace uilayout;
     const auto bar=qc::layout(true);
-    check(bar.queue.x==102 && bar.queue.y==558 && bar.queue.width==595 && bar.queue.height==55 &&
-          bar.log.x==102 && bar.log.y==614 && bar.log.width==595 && bar.log.height==25 &&
+    check(bar.queue.x==102 && bar.queue.y==556 && bar.queue.width==595 && bar.queue.height==55 &&
+          bar.log.x==102 && bar.log.y==612 && bar.log.width==595 && bar.log.height==25 &&
           bar.leftGroup.x==4 && bar.rightGroup.x==698 &&
           bar.queue.x-(bar.leftGroup.x+bar.leftGroup.width)==1 &&
           bar.rightGroup.x-(bar.queue.x+bar.queue.width)==1 &&
-          bar.surrender.x==6 && bar.surrender.y==560 && bar.retreat.x==52 &&
-          bar.options.y==599 && bar.cast.x==747 && bar.wait.x==700,
+          bar.surrender.x==6 && bar.surrender.y==558 && bar.retreat.x==53 &&
+          bar.options.y==597 && bar.cast.x==747 && bar.wait.x==700,
           "Approved reference groups, equal gaps, queue, log and native button bounds");
     // Independently recorded DOM edges from approved 1460x156 DPR=1
     // prototype. Compare the whole native rectangle mapped to that scale.
@@ -236,11 +236,11 @@ void composedLayout()
         constexpr double scale=1460.0/800.0;
         const auto delta=[&](double a,double b){maxDelta=std::max(maxDelta,std::abs(a-b));};
         delta(r.x*scale,ref.x);
-        delta((r.y-bar.bar.y-2)*scale,ref.y);
+        delta((r.y-bar.bar.y)*scale,ref.y);
         delta((r.x+r.width)*scale,ref.x+ref.w);
-        delta((r.y-bar.bar.y-2+r.height)*scale,ref.y+ref.h);
+        delta((r.y-bar.bar.y+r.height)*scale,ref.y+ref.h);
     };
-    compare({bar.bar.x,bar.bar.y+2,bar.bar.width,bar.bar.height-2},{0,0,1460,156});
+    compare(bar.bar,{0,0,1460,156});
     compare(bar.leftGroup,{7,0,178,148}); compare(bar.rightGroup,{1274,0,179,148});
     compare(bar.log,{186,102,1087,46});
     const std::array nativeControls{bar.surrender,bar.retreat,bar.options,bar.autoCombat,
@@ -259,8 +259,8 @@ void composedLayout()
         }
     }
     check(maxDelta<=1.5,"all approved DOM boundaries within native raster quantization");
-    std::printf("Approved HTML content boundary max deviation (excluding new 2px rail) %.3f physical pixels (1460x156 reference)\n",maxDelta);
-    for(int width:{800,960,1060}) for(int height:{643,666}) {
+    std::printf("Approved HTML content boundary max deviation %.3f physical pixels (1460x156 reference)\n",maxDelta);
+    for(int width:{800,960,1060}) for(int height:{641,666}) {
         const auto resized=qc::layout(true,width,height);
         const int capacity=qc::maxSlots(true,resized.queue);
         const auto full=qc::cards(true,resized.queue,capacity+3,0);
@@ -297,7 +297,7 @@ void composedLayout()
     const auto tiny=component({10,20,21,30});
     check(tiny[0].width<=13 && tiny[1].width==0 && tiny[2].width==0,
           "overflow clips at content bounds without overlap");
-    std::puts("Composed layout: equal 1px group gaps, fixed card sizes and distributed pitch; 800/960/1060 widths, 643/666 heights, reuse, clipping and hit parity passed");
+    std::puts("Composed layout: equal 1px group gaps, fixed card sizes and distributed pitch; 800/960/1060 widths, 641/666 heights, reuse, clipping and hit parity passed");
 }
 void nativeBattleStyle()
 {

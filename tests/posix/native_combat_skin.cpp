@@ -84,19 +84,18 @@ void rail()
     b.FillRect(0,0,800,platform::kBattleCanvasHeight,guard);
     // Real native frame renderer, then simulate foreground groups, cards
     // and a partial board repaint within its own 556px bounds.
-    combatstyle::drawFrame(&b,layout.bar,theme,false,3);
+    combatstyle::drawFrame(&b,layout.bar,theme,false,3,false);
     auto repaint=[&](uilayout::Rect r){ b.FillRect(r.x,r.y,r.width,r.height,0x5678); };
     for(auto r:{layout.leftGroup,layout.rightGroup,layout.queue,layout.log}) repaint(r);
     repaint({0,0,800,556});
-    for(int x=1;x<799;++x){
-        check(*b.GetMap(x,layout.bar.y)==theme.outline,"upper outer trim retained");
-        check(*b.GetMap(x,layout.bar.y+1)==theme.gold,"gold top rail survives foreground");
+    for(int x=4;x<796;++x){
+        check(*b.GetMap(x,layout.bar.y)!=theme.gold,"no upper rail");
         check(*b.GetMap(x,layout.bar.y+layout.bar.height-2)==theme.gold,"gold lower rail retained");
     }
-    check(layout.queue.y==layout.bar.y+2 && layout.leftGroup.y==layout.queue.y &&
+    check(layout.queue.y==layout.bar.y && layout.leftGroup.y==layout.queue.y &&
           layout.log.y+layout.log.height<=layout.bar.y+layout.bar.height-4,
-          "rail space is outside all content and input");
-    std::puts("Native top/bottom rails survive independent board/UI foreground repaint");
+          "foreground starts at the battlefield edge");
+    std::puts("Native open top and bottom edge survive repaint");
 }
 }
 int main(){wholeDef();rail();}
