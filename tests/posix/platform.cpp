@@ -39,6 +39,17 @@ static_assert(platform::kMousePeriod == 33, "other platforms keep Complete caden
 #endif
 static_assert(platform::kGamepadPeriod == 8, "gamepad cadence unchanged");
 
+static_assert(platform::window::cameraPeriodForRefresh(0) == 16667, "unknown refresh defaults to 60Hz");
+static_assert(platform::window::cameraPeriodForRefresh(30) == 16667, "clamp slow displays");
+static_assert(platform::window::cameraPeriodForRefresh(59.94) == 16683, "fractional nominal 60Hz");
+static_assert(platform::window::cameraPeriodForRefresh(60) == 16667, "60Hz uses fractional ms");
+static_assert(platform::window::cameraPeriodForRefresh(90) == 11111, "90Hz");
+static_assert(platform::window::cameraPeriodForRefresh(120) == 8333, "120Hz");
+static_assert(platform::window::cameraPeriodForRefresh(50) == 20000, "50Hz display");
+static_assert(platform::window::cameraPeriodForRefresh(144) == 13889, "144Hz uses every second refresh");
+static_assert(platform::window::cameraPeriodForRefresh(165) == 12121, "165Hz uses every second refresh");
+static_assert(platform::window::cameraPeriodForRefresh(240) == 8333, "240Hz uses every second refresh");
+
 i32 g_failures = 0;
 
 void check(bool passed, const std::string& what)
@@ -231,6 +242,7 @@ void checkReplayFormat()
     const char* script =
         "# a comment\n"
         "0 date 1766400000\n"
+        "0 camera_period 16683\n"
         "250 move 10 20\n"
         "+5 click 799 599\n"
         "+0 key-down \"Left Shift\"\n"
@@ -261,7 +273,7 @@ void checkReplayFormat()
     std::vector<platform::ReplayAction> actions;
     std::string error;
     check(platform::parseReplay(script, actions, error), "the replay parses: " + error);
-    check(actions.size() == 29, "twenty-nine actions");
+    check(actions.size() == 30, "thirty actions");
     std::string written;
     for (const platform::ReplayAction& action : actions)
         written += platform::formatAction(action) + "\n";
@@ -273,6 +285,7 @@ void checkReplayFormat()
             && again[i].x == actions[i].x && again[i].fromRight == actions[i].fromRight && again[i].y == actions[i].y
             && again[i].columns == actions[i].columns && again[i].rows == actions[i].rows
             && again[i].width == actions[i].width
+            && again[i].periodUs == actions[i].periodUs
             && again[i].name == actions[i].name && again[i].status == actions[i].status
             && again[i].seconds == actions[i].seconds && again[i].typed == actions[i].typed;
     }
@@ -282,6 +295,15 @@ void checkReplayFormat()
               && !platform::parseReplay("0 screen 1401\n", again, error),
           "a screen is 800 to 1400 wide");
     check(!platform::parseReplay("5 date 1\n", again, error), "a date belongs at time 0");
+    check(platform::replayCameraPeriod(actions) == 16683, "recorded fractional camera period");
+    check(platform::parseReplay("0 move 10 20\n", again, error)
+              && platform::replayCameraPeriod(again) == 8000,
+          "old scripts keep the original 8ms cadence");
+    check(!platform::parseReplay("1 camera_period 16667\n", again, error)
+              && !platform::parseReplay("0 camera_period 8000\n0 camera_period 16667\n", again, error)
+              && !platform::parseReplay("0 camera_period 0\n", again, error)
+              && !platform::parseReplay("0 camera_period 500000\n", again, error),
+          "camera period metadata is unique, bounded and at time 0");
     check(platform::parseReplay("0 move 725r 305\n0 move 725 305\n", again, error)
               && again[0].x == 725 && again[0].fromRight && again[1].x == 725
               && !again[1].fromRight,

@@ -63,6 +63,28 @@ void raise();
 // thread.
 void markDirty(i32 pixels);
 void present();
+// The desktop camera gets a display-rate hint independent of presenting
+// the rest of the game. Preserve fractional rates such as 59.94Hz.
+constexpr u32 cameraPeriodForRefresh(double hz)
+{
+    if (!(hz > 0.0 && hz < 10000.0))
+        return 16667;
+    if (hz < 49.9)
+        hz = 60.0;
+    // A high-refresh panel can show every second (or third...) camera
+    // update evenly. Don't cap at an unrelated frequency and introduce
+    // a slow beat. Keep simulation updates at at most 125Hz.
+    if (hz > 125.0) {
+        u32 divisor = static_cast<u32>(hz / 125.0);
+        if (hz > 125.0 * divisor)
+            ++divisor;
+        hz /= divisor;
+    }
+    return static_cast<u32>(1000000.0 / hz + 0.5);
+}
+bool cameraFrameBatchActive();
+// Timestamp (host nanoseconds) at the end of the last completed present.
+u64 lastPresentedPictureTime();
 // The game draws straight on the screen, and the player saw each change at
 // once. A change is presented at the next empty pump, but the game
 // also computes, loads and sleeps without pumping. So where it waits, reads

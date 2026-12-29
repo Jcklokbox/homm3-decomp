@@ -4,6 +4,8 @@
 //     Ctrl and an arrow ----+--> glide --> settle on a square
 //     stick, fingers -----------------------^
 #include "mapscroll.h"
+#include "mapmotion.h"
+#include "Platform/Window.h"
 
 #include "advmgr.h"
 #include "adventuremapwindow.h"
@@ -26,10 +28,15 @@ bool isMap(const heroWindow* window)
     return gpAdvManager && window && window == gpAdvManager->advWindow;
 }
 
-// Input comes more often than pictures are shown. A display that is waited for
-// sets the pace; this keeps the others from drawing for nothing.
-const i32 kMapPeriod = 8;  // milliseconds
+// Input comes more often than pictures are shown. Keep an independent camera
+// cadence, while the actual distance is integrated from elapsed game time.
 u32 g_mapMoved = 0;
+i32 g_handFramePhase = 0;
+u32 g_handFramePeriod = 0;
+const heroWindow* g_handWindow = nullptr;
+i32 g_handZoom = 100;
+i32 g_handRemainderX = 0;
+i32 g_handRemainderY = 0;
 // A zoom deliberately pins a world pixel under the pointer, even when normal
 // scrolling settles at the nearest tile. The next actual scroll releases it.
 bool g_mapZoomAnchor = false;
@@ -46,6 +53,7 @@ type_point pointedSquare()
 // False when the map ends there.
 bool moveMap(i32 dx, i32 dy)
 {
+    const platform::CameraFrameBatch picture;
     g_mapZoomAnchor = false;
     g_mapMoved = GameTime::Get();
     const type_point before = pointedSquare();
@@ -57,6 +65,7 @@ bool moveMap(i32 dx, i32 dy)
 
 bool moveWorld(TViewWorldWindow& world, i32 dx, i32 dy)
 {
+    const platform::CameraFrameBatch picture;
     g_mapMoved = GameTime::Get();
     return world.ScrollByPixels(dx, dy);
 }
@@ -85,6 +94,13 @@ struct Glide {
     u32 last = 0;
     // Parts of a pixel left over, in periods.
     i32 part = 0;
+    // One presentation period and fractional millisecond phase. Neither
+    // changes game-time velocity, even if a frame comes late.
+    u32 framePeriod = 8000;
+    i32 framePhase = 0;
+    // Edge glides use screen-pixel velocity; keep the unspent native fraction.
+    i32 remainderX = 0;
+    i32 remainderY = 0;
 };
 
 bool sameWay(const Glide& glide, i32 x, i32 y)
@@ -99,20 +115,19 @@ Glide startGlide(i32 x, i32 y, i32 period)
     made.y = y;
     made.period = period;
     made.last = GameTime::Get();
+    made.framePeriod = platform::cameraFramePeriodUs();
     return made;
 }
 
 // The pixels that are due, for each square of a step.
 i32 pixelsDue(Glide& glide)
 {
-    const i32 elapsed = GameTime::ElapsedSince(glide.last);
-    if (elapsed < kMapPeriod)
+    const u32 now = GameTime::Get();
+    const i32 elapsed = GameTime::Elapsed(now, glide.last);
+    if (!mapmotion::cameraFrameDue(elapsed, glide.framePeriod, glide.framePhase))
         return 0;
-    glide.last = GameTime::Get();
-    glide.part += ADV_TILE_SIZE * std::min(elapsed, kLongestStep);
-    const i32 due = glide.part / glide.period;
-    glide.part -= due * glide.period;
-    return due;
+    glide.last = now;
+    return mapmotion::pixelsDue(elapsed, ADV_TILE_SIZE, glide.period, glide.part, kLongestStep);
 }
 
 // A map that was scrolled goes on to a whole square, unless it may stay between
@@ -186,6 +201,14 @@ i32 g_keyWay = 0;
 
 void glideMap(bool held)
 {
+    if (held) {
+        // A real hand/stick owns the camera until it lets go. Do not add a
+        // pending key step or an edge glide to the displacement it supplied.
+        g_keyWay = 0;
+        g_atEdge = false;
+        g_edge = Glide();
+        return;
+    }
     if (g_keyWay > 0) {
         if (const i32 way = std::min(pixelsDue(g_key), g_keyWay)) {
             g_keyWay -= way;
@@ -197,11 +220,15 @@ void glideMap(bool held)
         g_atEdge = false;
         if (const i32 way = pixelsDue(g_edge)) {
             g_mapSettle = settleAfter(g_edge);
-            g_edgeEnds = !moveMap(g_edge.x * way, g_edge.y * way);
+            const i32 zoom = gpAdvManager->MapZoomPercent();
+            const i32 dx = mapmotion::apparentToNative(g_edge.x * way, zoom, g_edge.remainderX);
+            const i32 dy = mapmotion::apparentToNative(g_edge.y * way, zoom, g_edge.remainderY);
+            if (dx || dy)
+                g_edgeEnds = !moveMap(dx, dy);
         }
     } else {
         g_edge = Glide();
-        if (held || g_mapZoomAnchor)
+        if (g_mapZoomAnchor)
             return;
         const Way way = settleStep(g_mapSettle, gpAdvManager->scrollX, gpAdvManager->scrollY, ADV_TILE_SIZE);
         if (way.x || way.y)
@@ -285,6 +312,8 @@ void HoldMapZoomAnchor()
 {
     stopMap();
     g_mapSettle = Settle();
+    g_handFramePhase = g_handRemainderX = g_handRemainderY = 0;
+    g_handFramePeriod = 0;
     g_mapZoomAnchor = true;
 }
 
@@ -296,15 +325,41 @@ i32 MapScrollStep(i32 square)
 bool ScrollMapWindow(heroWindow& window, i32 columns, i32 rows)
 {
     TViewWorldWindow* world = dynamic_cast<TViewWorldWindow*>(&window);
-    if ((!world && !isMap(&window)) || (ScrollsByPixel() && GameTime::ElapsedSince(g_mapMoved) < kMapPeriod))
+    if (!world && !isMap(&window))
         return false;
+    if (ScrollsByPixel()) {
+        const i32 elapsed = GameTime::ElapsedSince(g_mapMoved);
+        const i32 zoom = world ? 100 : gpAdvManager->MapZoomPercent();
+        const bool contextChanged = &window != g_handWindow || zoom != g_handZoom;
+        if (contextChanged) {
+            g_handWindow = &window;
+            g_handZoom = zoom;
+            g_handRemainderX = g_handRemainderY = 0;
+        }
+        if (contextChanged || !g_handFramePeriod || elapsed > 250) {
+            // Slow deliberate drags must retain their fractional native pixel,
+            // even when the time between input reports exceeds this pause.
+            g_handFramePeriod = platform::cameraFramePeriodUs();
+            g_handFramePhase = 0;
+        }
+        if (!mapmotion::cameraFrameDue(elapsed, g_handFramePeriod, g_handFramePhase))
+            return false;
+    }
     if (world) {
         const i32 step = MapScrollStep(world->TileSize());
         g_worldSettle = Settle();
         moveWorld(*world, columns * step, rows * step);
     } else if (ScrollsByPixel()) {
         g_mapSettle = Settle();
-        moveMap(columns, rows);
+        // The touch/drag/stick reports screen pixels. Convert once, after
+        // coalescing inputs, so that the point being dragged follows the hand
+        // at any zoom and subpixel fractions are not lost at 125/150/200%.
+        const i32 dx = mapmotion::apparentToNative(columns, g_handZoom, g_handRemainderX);
+        const i32 dy = mapmotion::apparentToNative(rows, g_handZoom, g_handRemainderY);
+        if (dx || dy)
+            moveMap(dx, dy);
+        else
+            g_mapMoved = GameTime::Get();
     } else {
         gpAdvManager->MoveMapOrigin(gpAdvManager->map_origin.x + columns, gpAdvManager->map_origin.y + rows);
         gpAdvManager->ForceNewHover();

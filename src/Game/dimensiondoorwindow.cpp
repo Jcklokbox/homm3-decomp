@@ -6,6 +6,7 @@
 #include "kb.h"
 #include "kbwin.h"
 #include "mapcell.h"
+#include "mapscroll.h"
 #include "message.h"
 #include "mousemgr.h"
 #include "terrain.h"
@@ -99,13 +100,13 @@ i32 TDimensionDoorWindow::WindowHandler(message& msg)
                 gpAdvManager->lastHoverX = mouseX;
                 gpAdvManager->lastHoverY = mouseY;
                 const type_point point = gpAdvManager->get_mouse_map_point();
-                const bool zoomed = gpAdvManager->MapZoomPercent() != 100;
-                NewmapCell* cell = !zoomed || point.is_valid() ? gpAdvManager->GetCell(point) : nullptr;
-                // At the original zoom keep even the retail boundary behavior.
-                // At a smaller zoom the additional visible rows must not extend
-                // the range of a spell, nor make an off-map tile selectable.
+                const bool preciseView = gpAdvManager->MapZoomPercent() != 100 || ScrollsByPixel();
+                NewmapCell* cell = !preciseView || point.is_valid() ? gpAdvManager->GetCell(point) : nullptr;
+                // Keep retail boundary behavior only in the original unsmoothed view.
+                // More visible rows or partial rows must not extend spell range,
+                // nor make an off-map tile selectable.
                 const bool inRange = advManager::InSpellRange(mouseX)
-                    && (!zoomed || (mouseY >= 0 && mouseY < ADV_TILE_ROWS && cell));
+                    && (!preciseView || (mouseY >= 0 && mouseY < ADV_TILE_ROWS && cell));
                 if (!inRange || cell->is_trigger || cell->IsBlocked) {
                     gpWindowManager->dialogReturn = MAP_SPELL_TARGET_NONE;
                     gpMouseManager->SetPointer(ADV_ARROW_POINTER,
@@ -215,13 +216,13 @@ i32 TSkuttleBoatWindow::WindowHandler(message& msg)
                 gpAdvManager->lastHoverX = mouseX;
                 gpAdvManager->lastHoverY = mouseY;
                 const type_point point = gpAdvManager->get_mouse_map_point();
-                const bool zoomed = gpAdvManager->MapZoomPercent() != 100;
-                NewmapCell* cell = !zoomed || point.is_valid() ? gpAdvManager->GetCell(point) : nullptr;
-                // At the original zoom keep even the retail boundary behavior.
-                // At a smaller zoom the additional visible rows must not extend
-                // the range of a spell, nor make an off-map tile selectable.
+                const bool preciseView = gpAdvManager->MapZoomPercent() != 100 || ScrollsByPixel();
+                NewmapCell* cell = !preciseView || point.is_valid() ? gpAdvManager->GetCell(point) : nullptr;
+                // Keep retail boundary behavior only in the original unsmoothed view.
+                // More visible rows or partial rows must not extend spell range,
+                // nor make an off-map tile selectable.
                 const bool inRange = advManager::InSpellRange(mouseX)
-                    && (!zoomed || (mouseY >= 0 && mouseY < ADV_TILE_ROWS && cell));
+                    && (!preciseView || (mouseY >= 0 && mouseY < ADV_TILE_ROWS && cell));
                 if (inRange && cell->type == BOAT && cell->is_trigger) {
                     gpWindowManager->dialogReturn = MAP_SPELL_TARGET_READY;
                     gpMouseManager->SetPointer(ADV_SKUTTLE_BOAT_POINTER,

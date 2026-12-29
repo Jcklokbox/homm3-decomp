@@ -39,6 +39,12 @@ target_include_directories(homm3_map_zoom_tests PRIVATE "${PROJECT_SOURCE_DIR}/i
 homm3_port_cpp(homm3_map_zoom_tests)
 add_test(NAME map_zoom COMMAND homm3_map_zoom_tests)
 
+# Camera motion: elapsed-time trajectories, zoom anchors and tile bounds.
+add_executable(homm3_map_motion_tests map_motion.cpp)
+target_include_directories(homm3_map_motion_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_map_motion_tests)
+add_test(NAME map_motion COMMAND homm3_map_motion_tests)
+
 add_executable(homm3_perf_report_tests perf_report.cpp)
 homm3_port_cpp(homm3_perf_report_tests)
 add_test(NAME perf_report COMMAND homm3_perf_report_tests)

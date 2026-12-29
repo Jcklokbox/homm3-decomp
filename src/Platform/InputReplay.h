@@ -91,6 +91,7 @@ struct ReplayAction {
         MouseHome,
         Gamepad,
         Wheel,
+        CameraPeriod, // time-zero session metadata, not a player action
     };
     std::uint32_t time = 0;
     Kind kind = Kind::Move;
@@ -104,6 +105,8 @@ struct ReplayAction {
     i32 rows = 0;
     // The width of a screen.
     i32 width = 0;
+    // Initial camera sample interval, in microseconds.
+    u32 periodUs = 0;
     // The key name, the screenshot name or what a gamepad does.
     std::string name;
     // The character a key-down types, in Unicode; 0 leaves it to the game.
@@ -122,6 +125,10 @@ bool parseReplay(const std::string& text, std::vector<ReplayAction>& actions,
 // One line of a script for the action, with its absolute time and no
 // newline; parseReplay reads it back as the same action.
 std::string formatAction(const ReplayAction& action);
+
+// Read the fixed camera period before any camera input. Scripts written
+// before adaptive camera cadence retain the original 8ms period.
+u32 replayCameraPeriod(const std::vector<ReplayAction>& actions);
 
 }
 

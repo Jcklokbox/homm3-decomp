@@ -63,6 +63,7 @@ bool parseReplay(const std::string& text, std::vector<ReplayAction>& actions,
     std::string line;
     i32 lineNumber = 0;
     std::uint32_t previous = 0;
+    bool haveCameraPeriod = false;
     actions.clear();
     while (std::getline(input, line)) {
         ++lineNumber;
@@ -224,6 +225,21 @@ bool parseReplay(const std::string& text, std::vector<ReplayAction>& actions,
             action.seconds = amount;
             actions.push_back(action);
             ok = true;
+        } else if (verb == "camera_period") {
+            if (at != 0 || haveCameraPeriod)
+                return fail("camera_period belongs once at time 0");
+            if (parts.size() != 3 || parts[2].empty()
+                || parts[2].find_first_not_of("0123456789") != std::string::npos)
+                return fail("camera_period takes microseconds");
+            char* end = nullptr;
+            const unsigned long period = std::strtoul(parts[2].c_str(), &end, 10);
+            if (*end != '\0' || period < 8000 || period > 20050)
+                return fail("camera_period is 8000 to 20050 microseconds");
+            action.kind = ReplayAction::Kind::CameraPeriod;
+            action.periodUs = static_cast<u32>(period);
+            actions.push_back(action);
+            haveCameraPeriod = true;
+            ok = true;
         } else if (verb == "date") {
             char* end = nullptr;
             if (parts.size() != 3 || parts[2].empty())
@@ -312,8 +328,18 @@ std::string formatAction(const ReplayAction& action)
         return line + "advance " + std::to_string(action.seconds);
     case ReplayAction::Kind::Date:
         return line + "date " + std::to_string(action.seconds);
+    case ReplayAction::Kind::CameraPeriod:
+        return line + "camera_period " + std::to_string(action.periodUs);
     }
     return line;
+}
+
+u32 replayCameraPeriod(const std::vector<ReplayAction>& actions)
+{
+    for (const ReplayAction& action : actions)
+        if (action.kind == ReplayAction::Kind::CameraPeriod)
+            return action.periodUs;
+    return 8000;
 }
 
 }

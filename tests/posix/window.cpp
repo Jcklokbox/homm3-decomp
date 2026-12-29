@@ -402,6 +402,49 @@ i32 main(i32 argc, char** argv)
     setup.fullScreen = argc > 2 && std::strcmp(argv[2], "full") == 0;
     if (!platform::openWindow(setup))
         return 1;
+    // A camera step batches its own writes only, with nested scopes
+    // restored on ordinary exit. It never alters the cursor's cadence.
+    check(!platform::window::cameraFrameBatchActive(), "no camera batch outside a step");
+    {
+        platform::CameraFrameBatch outer;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+        check(platform::window::cameraFrameBatchActive(), "live desktop camera batch entered");
+#else
+        check(!platform::window::cameraFrameBatchActive(), "other platforms keep presentation order");
+#endif
+        {
+            platform::CameraFrameBatch nested;
+        }
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+        check(platform::window::cameraFrameBatchActive(), "outer camera batch still active");
+#endif
+    }
+    check(!platform::window::cameraFrameBatchActive(), "camera batch exited");
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    // A real dirty frontbuffer write cannot present while the batch is
+    // held, even after both the normal interval and standing interval pass.
+    // Releasing the scope preserves the dirty frame for the next pump.
+    SDL_Delay(6);
+    platform::window::present();
+    const u64 beforeBatch = platform::window::lastPresentedPictureTime();
+    {
+        platform::CameraFrameBatch batch;
+        platform::window::screen()[0] ^= 0xffff;
+        platform::window::markDirty(1);
+        SDL_Delay(6);
+        platform::window::present();
+        platform::window::presentStanding();
+        check(platform::window::lastPresentedPictureTime() == beforeBatch,
+              "a dirty camera frame is not presented mid-step");
+    }
+    check(platform::window::lastPresentedPictureTime() == beforeBatch,
+          "batch release does not render in its destructor");
+    platform::window::present();
+    check(platform::window::lastPresentedPictureTime() > beforeBatch,
+          "the next pump still presents a dirty camera frame");
+#endif
+    const u32 period = platform::cameraFramePeriodUs();
+    check(period >= 8000 && period <= 20050, "camera period is bounded, including nominal 50Hz");
     drawPicture();
 
     const Uint64 end = SDL_GetTicks() + static_cast<Uint64>(std::atoi(argv[1])) * 1000;

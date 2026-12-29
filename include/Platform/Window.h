@@ -64,6 +64,26 @@ u64 performanceClock();
 void noteMapDraw(u64 begin, i32 zoom);
 void noteCursorRendered();
 
+// Live desktop camera steps follow the monitor's nominal period in
+// microseconds; a recorded session freezes and saves that value for replay.
+// Older replays and other platforms retain the old 8ms cadence. This does
+// not set VSync or limit cursor presentations.
+u32 cameraFramePeriodUs();
+
+// A single camera step updates the minimap, map and hover in one picture.
+// The live desktop defers presenting intermediate writes until the batch
+// ends. Scope around one step only; input pumping never waits for a batch.
+// Replays and other platforms keep their original presentation order.
+class CameraFrameBatch {
+public:
+    CameraFrameBatch();
+    ~CameraFrameBatch();
+    CameraFrameBatch(const CameraFrameBatch&) = delete;
+    CameraFrameBatch& operator=(const CameraFrameBatch&) = delete;
+private:
+    bool active = false;
+};
+
 
 
 // The window system's own pointer. The calls are counted, and it shows

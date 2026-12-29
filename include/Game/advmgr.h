@@ -523,7 +523,7 @@ public:
     virtual i32 Open(i32 newPriority);
     virtual void Close();
     virtual i32 Main(message& msg);
-    void UpdateScreen(i32 bAllowIntermediateMouse = 0, i32 bForceDraw = 0);
+    void UpdateScreen(i32 bAllowIntermediateMouse = 0, i32 bForceDraw = 0, bool includeRadar = false);
     BlackBoxData* get_black_box(const ExtraInfoUnion* cell) const;
     TreasureData* get_treasure_data(NewmapCell* cell) const;
     void RedrawAdvScreen(bool bUpdate = true, bool bForceSaveBorder = false);

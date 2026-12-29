@@ -27,6 +27,7 @@
 #include "findpath.h"
 #include "mapscroll.h"
 #include "mapzoom.h"
+#include "mapmotion.h"
 #include "bitmap816.h"
 #include "netmsg.h"
 #include "remote.h"
@@ -3445,6 +3446,62 @@ static const TTileView* g_zoomDrawingView = nullptr;
 static Bitmap16Bit* g_zoomDrawingTarget = nullptr;
 static std::unique_ptr<Bitmap16Bit> g_zoomPicture;
 
+static TTileView zoomTileView(const View& zoom)
+{
+    return { mapViewColumns(), mapViewOrigin() - zoom.left, 0,
+             zoom.width, zoom.height, ADVENTURE_VIEW_TOP - zoom.top };
+}
+
+static void ensureZoomPicture(const View& zoom)
+{
+    // Native-resolution picture, with the original eight-pixel screen top
+    // offset because every map layer draws with it.
+    if (!g_zoomPicture || g_zoomPicture->GetWidth() != zoom.width
+        || g_zoomPicture->GetHeight() != zoom.height + ADVENTURE_VIEW_TOP)
+        g_zoomPicture.reset(new Bitmap16Bit(zoom.width, zoom.height + ADVENTURE_VIEW_TOP));
+}
+
+static RECT wholeZoomSquares(const TTileView& view, i32 scrollX, i32 scrollY)
+{
+    const mapmotion::Rect tiles = mapmotion::visibleTiles(
+        { view.left, 0, view.right, view.height }, view.origin, view.offsetY,
+        scrollX, scrollY, ADV_TILE_SIZE);
+    return { tiles.left - 1, tiles.top, tiles.right + 1, tiles.bottom + 1 };
+}
+
+static void composeZoomPicture(const View& zoom)
+{
+    // Both the full draw and the incremental native map use the same
+    // quality sampler. Never slide the filtered screen pixels, whose sampling
+    // phase can change when the camera moves a single world pixel.
+    static const mapzoom::Filter filter = [] {
+        const char* choice = std::getenv("HOMM3_MAP_FILTER");
+        return choice && strcmp(choice, "nearest") == 0
+            ? mapzoom::Filter::Nearest : mapzoom::Filter::Quality;
+    }();
+    mapzoom::blit(zoom, mapViewWidth(), ADVENTURE_VIEW_HEIGHT,
+        [](i32 y) { return g_zoomPicture->GetMap(0, ADVENTURE_VIEW_TOP + y); },
+        [](i32 y) { return gpWindowManager->screenBitmap->GetMap(
+                        mapViewLeft(), ADVENTURE_VIEW_TOP + y); }, filter);
+}
+
+// Keep the temporary drawing target scoped, including exceptional exits.
+class TZoomDrawing {
+public:
+    explicit TZoomDrawing(const TTileView* view)
+    {
+        if (view) {
+            g_zoomDrawingView = view;
+            g_zoomDrawingTarget = g_zoomPicture.get();
+        }
+    }
+    ~TZoomDrawing()
+    {
+        g_zoomDrawingView = nullptr;
+        g_zoomDrawingTarget = nullptr;
+    }
+};
+
 Bitmap16Bit* mapDrawTarget()
 {
     return g_zoomDrawingTarget ? g_zoomDrawingTarget : gpWindowManager->screenBitmap;
@@ -3498,11 +3555,13 @@ i32 tileViewOffsetY()
     return tileView().offsetY;
 }
 
-void advManager::UpdateScreen(i32 bAllowIntermediateMouse, i32 bForceDraw)
+void advManager::UpdateScreen(i32 bAllowIntermediateMouse, i32 bForceDraw, bool includeRadar)
 {
+    i32 width = mapViewColumns() * ADV_TILE_SIZE;
+    if (includeRadar)
+        width = max(width, RadarLeft() + advWindow->RadarWidget->width - mapViewOrigin());
     gpWindowManager->UpdateScreen(mapViewOrigin(), ADVENTURE_SCREEN_Y,
-                                  (mapViewColumns() * ADV_TILE_SIZE),
-                                  ADVENTURE_SCREEN_HEIGHT);
+                                  width, ADVENTURE_SCREEN_HEIGHT);
 
     u32 curTime = GameTime::Get();
     if (static_cast<i32>(
@@ -3623,44 +3682,24 @@ void advManager::CompleteDraw(i32 start_x, i32 start_y, i32 z, bool bForceDraw, 
 
     if (mapZoomPercent != 100 && !gbDrawingPuzzle) {
         const View zoom = zoomView(mapZoomPercent);
-        const TTileView view = { mapViewColumns(), mapViewOrigin() - zoom.left, 0,
-                                zoom.width, zoom.height, ADVENTURE_VIEW_TOP - zoom.top };
-        // A bitmap with no screen margins and the source view's exact native
-        // dimensions. Leave the original eight-pixel vertical screen offset
-        // because all map layers draw with it.
-        if (!g_zoomPicture || g_zoomPicture->GetWidth() != zoom.width
-            || g_zoomPicture->GetHeight() != zoom.height + ADVENTURE_VIEW_TOP)
-            g_zoomPicture.reset(new Bitmap16Bit(zoom.width, zoom.height + ADVENTURE_VIEW_TOP));
-
-        // Include the cells which may intersect the visible rectangle as the
-        // map scrolls, plus the row above (roads are shifted down half a tile).
-        const RECT squares = {
-            floorDiv(-view.origin - scrollX, ADV_TILE_SIZE) - 1,
-            floorDiv(-view.offsetY - scrollY, ADV_TILE_SIZE) - 1,
-            floorDiv(view.right - 1 - view.origin - scrollX, ADV_TILE_SIZE) + 1,
-            floorDiv(view.height - 1 - view.offsetY - scrollY, ADV_TILE_SIZE) + 1
-        };
-        g_zoomDrawingView = &view;
-        g_zoomDrawingTarget = g_zoomPicture.get();
-        DrawSquares(start_x, start_y, z, squares);
-        g_zoomDrawingTarget = nullptr;
-        g_zoomDrawingView = nullptr;
-
-        // Keep the original camera/picking transform. The color filter
-        // averages or interpolates only inside the adventure viewport.
-        // HOMM3_MAP_FILTER=nearest is the original pixel-art behavior.
-        static const mapzoom::Filter filter = [] {
-            const char* choice = std::getenv("HOMM3_MAP_FILTER");
-            return choice && strcmp(choice, "nearest") == 0
-                ? mapzoom::Filter::Nearest : mapzoom::Filter::Quality;
-        }();
-        mapzoom::blit(zoom, mapViewWidth(), ADVENTURE_VIEW_HEIGHT,
-            [](i32 y) { return g_zoomPicture->GetMap(0, ADVENTURE_VIEW_TOP + y); },
-            [](i32 y) { return gpWindowManager->screenBitmap->GetMap(
-                            mapViewLeft(), ADVENTURE_VIEW_TOP + y); }, filter);
+        const TTileView view = zoomTileView(zoom);
+        ensureZoomPicture(zoom);
+        {
+            const TZoomDrawing drawing(&view);
+            DrawSquares(start_x, start_y, z, wholeZoomSquares(view, scrollX, scrollY));
+        }
+        composeZoomPicture(zoom);
     } else {
         // Draw one extra tile on each edge for scrolling.
-        const RECT squares = { -1, -1, tileView().columns, ADV_TILE_ROWS };
+        RECT squares = { -1, -1, tileView().columns, ADV_TILE_ROWS };
+#if HOMM3_SMOOTH_MAP
+        // A hero walking south starts with a full positive tile offset.
+        // Since roads are shifted down half a tile, the road in row -2
+        // can still cover the top of this view when that offset exceeds
+        // half a tile. The original fixed range misses those pixels.
+        if (!gbDrawingPuzzle && scrollY > ADV_TILE_SIZE / 2)
+            squares.top = wholeZoomSquares(tileView(), scrollX, scrollY).top;
+#endif
         DrawSquares(start_x, start_y, z, squares);
     }
     platform::noteMapDraw(mapStart, mapZoomPercent);
@@ -4987,6 +5026,18 @@ i32 advManager::RadarLeft() const
     return advWindow->RadarWidget->x;
 }
 
+static RECT zoomRadarRect(i32 percent, i32 originX, i32 originY,
+                          i32 offsetX, i32 offsetY, i32 radarWidth, i32 radarHeight)
+{
+    const View zoom = zoomView(percent);
+    const i32 x = originX * ADV_TILE_SIZE - offsetX + zoom.left - mapViewOrigin();
+    const i32 y = originY * ADV_TILE_SIZE - offsetY + zoom.top - ADVENTURE_VIEW_TOP;
+    return { max(0, floorDiv(x * radarWidth, MAP_WIDTH * ADV_TILE_SIZE)),
+             max(0, floorDiv(y * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE)),
+             min(radarWidth, -floorDiv(-(x + zoom.width) * radarWidth, MAP_WIDTH * ADV_TILE_SIZE)),
+             min(radarHeight, -floorDiv(-(y + zoom.height) * radarHeight, MAP_HEIGHT * ADV_TILE_SIZE)) };
+}
+
 void advManager::UpdateRadar(type_point origin, bool updateFlag,
                              bool bPartialUpdate, bool view_mines,
                              bool view_heros, bool view_towns)
@@ -5370,15 +5421,10 @@ void advManager::UpdateRadar(type_point origin, bool updateFlag,
         spr_h = 0;
 
     if (!gbInViewWorld && mapZoomPercent != 100) {
-        const View zoom = zoomView(mapZoomPercent);
-        const i32 x = origin.x * ADV_TILE_SIZE - scrollX + zoom.left - mapViewOrigin();
-        const i32 y = origin.y * ADV_TILE_SIZE - scrollY + zoom.top - ADVENTURE_VIEW_TOP;
-        const i32 l = max(0, floorDiv(x * radar_w, MAP_WIDTH * ADV_TILE_SIZE));
-        const i32 t = max(0, floorDiv(y * radar_h, MAP_HEIGHT * ADV_TILE_SIZE));
-        const i32 r = min(radar_w, -floorDiv(-(x + zoom.width) * radar_w, MAP_WIDTH * ADV_TILE_SIZE));
-        const i32 b = min(radar_h, -floorDiv(-(y + zoom.height) * radar_h, MAP_HEIGHT * ADV_TILE_SIZE));
-        if (l < r && t < b)
-            gpWindowManager->screenBitmap->FrameRect(radar_x + l, radar_y + t, r - l, b - t, 0xffff);
+        const RECT marker = zoomRadarRect(mapZoomPercent, origin.x, origin.y, scrollX, scrollY, radar_w, radar_h);
+        if (marker.left < marker.right && marker.top < marker.bottom)
+            gpWindowManager->screenBitmap->FrameRect(radar_x + marker.left, radar_y + marker.top,
+                                                     marker.right - marker.left, marker.bottom - marker.top, 0xffff);
     } else if (!bSkipMarkerDraw) {
         if (!screenMargin())
             radarIcons->DrawInterface(frame, spr_x, spr_y, spr_w, spr_h,
@@ -7697,12 +7743,8 @@ void advManager::MoveMapOrigin(i32 newMapOriginX, i32 newMapOriginY)
 //             |<-->| -offset, at most half a square either way
 static void splitPixels(i32 pixel, i32& square, i32& offset)
 {
-    const i32 half = ADV_TILE_SIZE / 2;
-    square = (pixel + half) >= 0 ? (pixel + half) / ADV_TILE_SIZE
-                                 : -((ADV_TILE_SIZE - 1 - (pixel + half)) / ADV_TILE_SIZE);
-    offset = square * ADV_TILE_SIZE - pixel;
+    mapmotion::splitPixels(pixel, ADV_TILE_SIZE, square, offset);
 }
-
 #if HOMM3_SMOOTH_MAP
 // The map as it was drawn last while it scrolls, without the gems and the chat
 // that stand still over it. It serves the next step for as long as nothing on
@@ -7719,33 +7761,38 @@ struct TMapPicture {
     // When the whole map was drawn.
     u32 drawnAt;
     i32 watcher;
+    i32 zoom;
 };
 static TMapPicture g_mapPicture;
 const i32 kWholeMapPeriod = 1000;
 
-static i32 mapPictureWidth() { return mapViewRight() - mapViewLeft(); }
-
-static void grabMapPicture(i32 left, i32 top)
+static void grabMapPicture(i32 left, i32 top, i32 percent)
 {
+    const bool zoomed = percent != 100;
+    const View zoom = zoomView(percent);
+    const i32 width = zoomed ? zoom.width : mapViewWidth();
+    const i32 height = zoomed ? zoom.height : ADVENTURE_VIEW_HEIGHT;
     Bitmap16Bit*& picture = g_mapPicture.picture;
-    if (picture && picture->GetWidth() != mapPictureWidth()) {
+    if (picture && (picture->GetWidth() != width || picture->GetHeight() != height)) {
         delete picture;
         picture = NULL;
     }
     if (!picture)
-        picture = new Bitmap16Bit(mapPictureWidth(), ADVENTURE_VIEW_HEIGHT);
-    picture->Grab(gpWindowManager->screenBitmap, mapViewLeft(), ADVENTURE_VIEW_TOP);
+        picture = new Bitmap16Bit(width, height);
+    picture->Grab(zoomed ? g_zoomPicture.get() : gpWindowManager->screenBitmap,
+                  zoomed ? 0 : mapViewLeft(), ADVENTURE_VIEW_TOP);
     g_mapPicture.left = left;
     g_mapPicture.top = top;
+    g_mapPicture.zoom = percent;
 }
 
 // Any other drawing of the whole map may show something new.
 void advManager::KeepMapPicture()
 {
-    g_mapPicture.holds = g_mapPicture.wanted && mapZoomPercent == 100 && !cursorVisible && !gbDrawingPuzzle && !gbAllBlack;
+    g_mapPicture.holds = g_mapPicture.wanted && !cursorVisible && !gbDrawingPuzzle && !gbAllBlack;
     if (!g_mapPicture.holds)
         return;
-    grabMapPicture(map_origin.x * ADV_TILE_SIZE - scrollX, map_origin.y * ADV_TILE_SIZE - scrollY);
+    grabMapPicture(map_origin.x * ADV_TILE_SIZE - scrollX, map_origin.y * ADV_TILE_SIZE - scrollY, mapZoomPercent);
     g_mapPicture.z = map_origin.z;
     g_mapPicture.animation = animCtr;
     g_mapPicture.colors = glTimers[GLOBAL_COLOR_CYCLE_TIMER_SLOT];
@@ -7760,14 +7807,10 @@ void advManager::DrawMapStrip(i32 left, i32 top, i32 right, i32 bottom)
         return;
     const RECT strip = { left, top, right, bottom };
     // The squares it touches, and the row above: roads lie half a square lower.
-    // The view starts at most two squares left of or above square 0.
-    const i32 x = mapViewOrigin() + scrollX - 2 * ADV_TILE_SIZE;
-    const i32 y = scrollY - 2 * ADV_TILE_SIZE;
-    const RECT squares = {
-        max(-1, (left - x) / ADV_TILE_SIZE - 2), max(-1, (top - y) / ADV_TILE_SIZE - 3),
-        min(mapViewColumns(), (right - 1 - x) / ADV_TILE_SIZE - 2),
-        min(static_cast<i32>(ADV_TILE_ROWS), (bottom - 1 - y) / ADV_TILE_SIZE - 2)
-    };
+    const TTileView& view = tileView();
+    const mapmotion::Rect tiles = mapmotion::visibleTiles({ left, top, right, bottom },
+        view.origin, view.offsetY, scrollX, scrollY, ADV_TILE_SIZE);
+    const RECT squares = { tiles.left, tiles.top, tiles.right, tiles.bottom };
     g_mapStrip = &strip;
     DrawSquares(map_origin.x, map_origin.y, map_origin.z, squares);
     g_mapStrip = NULL;
@@ -7807,30 +7850,33 @@ bool advManager::SquareChanges(i32 x, i32 y, bool animated, bool cycled)
 // as at sea, drawing all is faster.
 void advManager::DrawChangedSquares(bool animated, bool cycled)
 {
-    const i32 columns = mapViewColumns() + 2;
-    const i32 rows = ADV_TILE_ROWS + 2;
+    const TTileView& view = tileView();
+    const RECT all = mapZoomPercent == 100 ? RECT{ -1, -1, mapViewColumns(), ADV_TILE_ROWS }
+                                           : wholeZoomSquares(view, scrollX, scrollY);
+    const i32 columns = all.right - all.left + 1;
+    const i32 rows = all.bottom - all.top + 1;
     std::vector<u8> changes(columns * rows);
     i32 count = 0;
     for (i32 row = 0; row < rows; ++row)
         for (i32 column = 0; column < columns; ++column)
             count += changes[row * columns + column]
-                = SquareChanges(map_origin.x + column - 1, map_origin.y + row - 1, animated, cycled);
+                = SquareChanges(map_origin.x + all.left + column,
+                                map_origin.y + all.top + row, animated, cycled);
     if (count * 5 > columns * rows * 3) {
-        const RECT all = { -1, -1, mapViewColumns(), ADV_TILE_ROWS };
         DrawSquares(map_origin.x, map_origin.y, map_origin.z, all);
         return;
     }
-    const i32 x = mapViewOrigin() + scrollX - ADV_TILE_SIZE;
-    const i32 y = scrollY - ADV_TILE_SIZE;
+    const i32 x = view.origin + scrollX + all.left * ADV_TILE_SIZE;
+    const i32 y = view.offsetY + scrollY + all.top * ADV_TILE_SIZE;
     for (i32 row = 0; row < rows; ++row) {
         const i32 top = max(0, row * ADV_TILE_SIZE + y);
-        const i32 bottom = min(static_cast<i32>(ADVENTURE_VIEW_HEIGHT), (row + 1) * ADV_TILE_SIZE + y);
+        const i32 bottom = min(view.height, (row + 1) * ADV_TILE_SIZE + y);
         i32 first = 0;
         for (i32 column = 0; column <= columns; ++column) {
             if (column < columns && changes[row * columns + column])
                 continue;
-            DrawMapStrip(max(mapViewLeft(), first * ADV_TILE_SIZE + x), top,
-                         min(mapViewRight(), column * ADV_TILE_SIZE + x), bottom);
+            DrawMapStrip(max(view.left, first * ADV_TILE_SIZE + x), top,
+                         min(view.right, column * ADV_TILE_SIZE + x), bottom);
             first = column + 1;
         }
     }
@@ -7851,37 +7897,47 @@ void advManager::DrawChangedSquares(bool animated, bool cycled)
 bool advManager::SlideMap()
 {
     PollSound();
-    if (mapZoomPercent != 100 || !g_mapPicture.holds || cursorVisible || !bShowIt || gbRemoteOn || gbAllBlack || DebugShowFPS
+    const bool zoomed = mapZoomPercent != 100;
+    const View zoom = zoomView(mapZoomPercent);
+    const TTileView view = zoomed ? zoomTileView(zoom) : tileView();
+    if (!g_mapPicture.holds || cursorVisible || !bShowIt || gbRemoteOn || gbAllBlack || DebugShowFPS
+        || gbDrawingPuzzle || g_mapPicture.zoom != mapZoomPercent
         || g_mapPicture.z != map_origin.z || g_mapPicture.watcher != giCurWatchPlayerBit
-        || g_mapPicture.picture->GetWidth() != mapPictureWidth()
+        || g_mapPicture.picture->GetWidth() != view.right - view.left
+        || g_mapPicture.picture->GetHeight() != view.height
         || GameTime::ElapsedSince(g_mapPicture.drawnAt) > kWholeMapPeriod)
         return false;
     const i32 mapLeft = map_origin.x * ADV_TILE_SIZE - scrollX;
     const i32 mapTop = map_origin.y * ADV_TILE_SIZE - scrollY;
     const i32 dx = mapLeft - g_mapPicture.left;
     const i32 dy = mapTop - g_mapPicture.top;
-    const i32 width = mapPictureWidth() - abs(dx);
-    const i32 height = ADVENTURE_VIEW_HEIGHT - abs(dy);
-    if (width <= 0 || height <= 0)
+    const mapmotion::SlidePlan slide = mapmotion::slidePlan({ view.left, 0, view.right, view.height }, dx, dy);
+    if (slide.width <= 0 || slide.height <= 0)
         return false;
 
     gpMouseManager->Disable();
     cursorDrawn = 0;
     redraw_check::mapDrawn();
-    const i32 left = mapViewLeft();
-    const i32 right = mapViewRight();
-    g_mapPicture.picture->Draw(max(0, dx), max(0, dy), width, height, gpWindowManager->screenBitmap,
-                               left + max(0, -dx), ADVENTURE_VIEW_TOP + max(0, -dy), false);
-    DrawMapStrip(dx > 0 ? right - dx : left, 0, dx > 0 ? right : left - dx, ADVENTURE_VIEW_HEIGHT);
-    DrawMapStrip(left, dy > 0 ? ADVENTURE_VIEW_HEIGHT - dy : 0, right,
-                 dy > 0 ? static_cast<i32>(ADVENTURE_VIEW_HEIGHT) : -dy);
-    const bool animated = g_mapPicture.animation != animCtr;
-    const bool cycled = g_mapPicture.colors != glTimers[GLOBAL_COLOR_CYCLE_TIMER_SLOT];
-    if (animated || cycled)
-        DrawChangedSquares(animated, cycled);
+    const u64 mapStart = platform::performanceClock();
+    if (zoomed)
+        ensureZoomPicture(zoom);
+    {
+        const TZoomDrawing drawing(zoomed ? &view : nullptr);
+        g_mapPicture.picture->Draw(slide.sourceX, slide.sourceY, slide.width, slide.height,
+                                   mapDrawTarget(), slide.destX, ADVENTURE_VIEW_TOP + slide.destY, false);
+        DrawMapStrip(slide.vertical.left, slide.vertical.top, slide.vertical.right, slide.vertical.bottom);
+        DrawMapStrip(slide.horizontal.left, slide.horizontal.top, slide.horizontal.right, slide.horizontal.bottom);
+        const bool animated = g_mapPicture.animation != animCtr;
+        const bool cycled = g_mapPicture.colors != glTimers[GLOBAL_COLOR_CYCLE_TIMER_SLOT];
+        if (animated || cycled)
+            DrawChangedSquares(animated, cycled);
+    }
     g_mapPicture.animation = animCtr;
     g_mapPicture.colors = glTimers[GLOBAL_COLOR_CYCLE_TIMER_SLOT];
-    grabMapPicture(mapLeft, mapTop);
+    grabMapPicture(mapLeft, mapTop, mapZoomPercent);
+    if (zoomed)
+        composeZoomPicture(zoom);
+    platform::noteMapDraw(mapStart, mapZoomPercent);
 
     DrawAdventureMapGems();
     PollSound();
@@ -7894,12 +7950,10 @@ bool advManager::SlideMap()
 
 bool advManager::ScrollByPixels(i32 dx, i32 dy)
 {
-    const i32 left = limit(-mapViewTileX() * ADV_TILE_SIZE,
-                           map_origin.x * ADV_TILE_SIZE - scrollX + dx,
-                           (MAP_WIDTH - 1 - mapViewTileX()) * ADV_TILE_SIZE);
-    const i32 top = limit(-HERO_VIEW_TILE_Y * ADV_TILE_SIZE,
-                          map_origin.y * ADV_TILE_SIZE - scrollY + dy,
-                          (MAP_HEIGHT - 1 - HERO_VIEW_TILE_Y) * ADV_TILE_SIZE);
+    const i32 left = mapmotion::clampCamera(map_origin.x * ADV_TILE_SIZE - scrollX + dx,
+                                              mapViewTileX(), MAP_WIDTH, ADV_TILE_SIZE);
+    const i32 top = mapmotion::clampCamera(map_origin.y * ADV_TILE_SIZE - scrollY + dy,
+                                             HERO_VIEW_TILE_Y, MAP_HEIGHT, ADV_TILE_SIZE);
     i32 column;
     i32 row;
     i32 offsetX;
@@ -7909,6 +7963,15 @@ bool advManager::ScrollByPixels(i32 dx, i32 dy)
     const bool moved = column != map_origin.x || row != map_origin.y;
     if (!moved && offsetX == scrollX && offsetY == scrollY)
         return false;
+    bool radarChanged = moved;
+    if (mapZoomPercent != 100 && !radarChanged) {
+        const i32 w = advWindow->RadarWidget->width;
+        const i32 h = advWindow->RadarWidget->height;
+        const RECT before = zoomRadarRect(mapZoomPercent, map_origin.x, map_origin.y, scrollX, scrollY, w, h);
+        const RECT after = zoomRadarRect(mapZoomPercent, column, row, offsetX, offsetY, w, h);
+        radarChanged = before.left != after.left || before.top != after.top
+                    || before.right != after.right || before.bottom != after.bottom;
+    }
     // The selected hero is drawn in the middle of the view until it is put
     // down on the map.
     if (moved || !IsBetweenSquares())
@@ -7918,8 +7981,8 @@ bool advManager::ScrollByPixels(i32 dx, i32 dy)
     scrollX = offsetX;
     scrollY = offsetY;
     g_scrolledAt = GameTime::Get();
-    if (moved || mapZoomPercent != 100)
-        UpdateRadar(true, true, false, false, false);
+    if (radarChanged)
+        UpdateRadar(false, true, false, false, false);
 #if HOMM3_SMOOTH_MAP
     if (!SlideMap()) {
         g_mapPicture.wanted = true;
@@ -7929,7 +7992,7 @@ bool advManager::ScrollByPixels(i32 dx, i32 dy)
 #else
     CompleteDraw(false);
 #endif
-    UpdateScreen();
+    UpdateScreen(0, 0, radarChanged);
     return true;
 }
 
@@ -7945,7 +8008,6 @@ bool advManager::ScrollByPixels(i32 dx, i32 dy)
 static const i32 kGlideShortest = 150;    // milliseconds
 static const i32 kGlidePerSquare = 20;
 static const i32 kGlideLongest = 450;
-static const i32 kGlidePicture = 8;
 
 void advManager::GlideTo(type_point point)
 {
@@ -7962,18 +8024,23 @@ void advManager::GlideTo(type_point point)
     const i32 squares = max(abs(wayX), abs(wayY)) / ADV_TILE_SIZE;
     const i32 duration = min(kGlideShortest + kGlidePerSquare * squares, kGlideLongest);
     const u32 start = GameTime::Get();
+    const u32 framePeriod = platform::cameraFramePeriodUs();
+    u32 lastPicture = start;
+    i32 phase = 0;
     i32 elapsed;
     do {
+        Process1WindowsMessage();
+        PollSound();
         const u32 pictureTime = GameTime::Get();
-        elapsed = min(static_cast<i32>(pictureTime - start), duration);
+        elapsed = min(GameTime::Elapsed(pictureTime, start), duration);
+        if (elapsed < duration && !mapmotion::cameraFrameDue(GameTime::Elapsed(pictureTime, lastPicture), framePeriod, phase))
+            continue;
+        lastPicture = pictureTime;
         const double part = static_cast<double>(elapsed) / duration;
         const double done = part * part * (3 - 2 * part);
+        const platform::CameraFrameBatch picture;
         ScrollByPixels(fromX + static_cast<i32>(wayX * done) - (map_origin.x * ADV_TILE_SIZE - scrollX),
                        fromY + static_cast<i32>(wayY * done) - (map_origin.y * ADV_TILE_SIZE - scrollY));
-        do {
-            Process1WindowsMessage();
-            PollSound();
-        } while (GameTime::ElapsedSince(pictureTime) < kGlidePicture);
     } while (elapsed < duration);
 }
 
@@ -7991,7 +8058,7 @@ bool advManager::GlidesFromLastTurn(type_point origin)
 
 i32 advManager::ColumnAt(i32 x) const
 {
-    if (mapZoomPercent != 100 && !gbDrawingPuzzle)
+    if ((mapZoomPercent != 100 || ScrollsByPixel()) && !gbDrawingPuzzle)
         return floorDiv(zoomView(mapZoomPercent).nativeX(x) - mapViewOrigin() - scrollX, ADV_TILE_SIZE);
     // At most half a square is missing to 0, so that this divides none below.
     return (x - mapViewOrigin() - scrollX + ADV_TILE_SIZE) / ADV_TILE_SIZE - 1;
@@ -7999,7 +8066,7 @@ i32 advManager::ColumnAt(i32 x) const
 
 i32 advManager::RowAt(i32 y) const
 {
-    if (mapZoomPercent != 100 && !gbDrawingPuzzle)
+    if ((mapZoomPercent != 100 || ScrollsByPixel()) && !gbDrawingPuzzle)
         return floorDiv(zoomView(mapZoomPercent).nativeY(y) - ADVENTURE_VIEW_TOP - scrollY, ADV_TILE_SIZE);
     // Preserve the retail picking offset at the unchanged original level.
     return (y - scrollY + ADV_TILE_SIZE) / ADV_TILE_SIZE - 1;
@@ -8049,16 +8116,15 @@ bool advManager::ZoomMapBy(i32 direction, i32 screenX, i32 screenY)
     if (next == index)
         return false;
 
+    const platform::CameraFrameBatch picture;
     const View oldView = zoomView(mapZoomPercent);
     const View newView = zoomView(levels[next]);
     // Keep the world pixel under the pointer in place, unless that would
     // scroll further than the normal adventure-map camera permits.
-    const i32 x = limit(-mapViewTileX() * ADV_TILE_SIZE,
-        map_origin.x * ADV_TILE_SIZE - scrollX + oldView.nativeX(screenX) - newView.nativeX(screenX),
-        (MAP_WIDTH - 1 - mapViewTileX()) * ADV_TILE_SIZE);
-    const i32 y = limit(-HERO_VIEW_TILE_Y * ADV_TILE_SIZE,
-        map_origin.y * ADV_TILE_SIZE - scrollY + oldView.nativeY(screenY) - newView.nativeY(screenY),
-        (MAP_HEIGHT - 1 - HERO_VIEW_TILE_Y) * ADV_TILE_SIZE);
+    const i32 x = mapmotion::anchorCamera(map_origin.x * ADV_TILE_SIZE - scrollX,
+        oldView.nativeX(screenX), newView.nativeX(screenX), mapViewTileX(), MAP_WIDTH, ADV_TILE_SIZE);
+    const i32 y = mapmotion::anchorCamera(map_origin.y * ADV_TILE_SIZE - scrollY,
+        oldView.nativeY(screenY), newView.nativeY(screenY), HERO_VIEW_TILE_Y, MAP_HEIGHT, ADV_TILE_SIZE);
     DemobilizeCurrHero(false, false);
     mapZoomPercent = levels[next];
     if (mapZoomPercent == 100)
@@ -8072,9 +8138,9 @@ bool advManager::ZoomMapBy(i32 direction, i32 screenX, i32 screenY)
 #if HOMM3_SMOOTH_MAP
     g_mapPicture.holds = false;
 #endif
-    UpdateRadar(true, true, false, false, false);
+    UpdateRadar(false, true, false, false, false);
     CompleteDraw(false);
-    UpdateScreen();
+    UpdateScreen(0, 0, true);
     ForceNewHover();
     return true;
 }

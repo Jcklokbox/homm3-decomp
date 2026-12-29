@@ -74,6 +74,23 @@ folder. Existing towns, battles, dialogs and saves are unchanged. Environment
 overrides for one launch: `HOMM3_SCALE=fsr|pixelart|linear|nearest`,
 `HOMM3_MAP_FILTER=nearest`, `HOMM3_SCREEN_WIDTH=960`.
 
+## Smooth pan (Linux)
+
+This branch enables the source engine's smooth pixel camera and free stopping
+as the Linux defaults. Edge and directional controls move the existing
+camera rather than jumping tile-to-tile. It keeps elapsed-time motion with
+fractional pixel/frame remainders and paces camera steps to the desktop's
+reported display refresh (or a suitable integer divisor on very fast displays).
+The period is saved with new input recordings; older scripts keep their
+original cadence. Cursor and FSR quality are unchanged. At all zoom levels the off-screen native
+map can reuse the previous drawing and refresh exposed strips; the existing
+quality filter is applied after that, not to an incorrectly shifted upscaled
+image. The minimap and map are posted coherently.
+
+Build with both `HOMM3_SMOOTH_MAP=OFF` and `HOMM3_FREE_MAP_SCROLL=OFF` to restore
+original square-jump behavior. Adventure spell ranges, game movement rules,
+HUD geometry and save format are not enlarged by the smooth view.
+
 ## Rendering performance
 
 On Linux the software mouse image updates on an 8 ms schedule instead of the

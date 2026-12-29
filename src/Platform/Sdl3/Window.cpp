@@ -214,6 +214,9 @@ SDL_Window* g_window = nullptr;
 SDL_Renderer* g_renderer = nullptr;
 SDL_Texture* g_texture = nullptr;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+u32 g_cameraPeriodUs = 16667;
+u64 g_cameraPeriodCheckedAt = 0;
+u32 g_cameraBatchDepth = 0;
 GraphicsFilter g_pictureFilter = GraphicsFilter::Fsr;
 GraphicsFilter g_effectiveFilter = GraphicsFilter::Nearest;
 GraphicsFilter g_fallbackFilter = GraphicsFilter::Nearest;
@@ -304,6 +307,8 @@ struct Replay {
     std::size_t next = 0;
 };
 std::optional<Replay> g_replay;
+// A replay, or a recorded live session, fixes its camera period at open.
+u32 g_sessionCameraPeriodUs = 0;
 std::uint32_t g_replayStart = 0;
 std::string g_shotPrefix;
 
@@ -320,6 +325,7 @@ struct Recording {
     gzFile packed = nullptr;
     std::vector<ReplayAction> pending;
     std::optional<std::uint32_t> lastPump;
+    bool cameraPeriodWritten = false;
     std::uint32_t lastFlush = 0;
     std::uint32_t nextShot = kRecordShotInterval;
     std::unique_ptr<Writer> writer;
@@ -477,6 +483,7 @@ void toGame(const ReplayAction& action)
         host::advanceClock(static_cast<std::uint32_t>(action.seconds));
         break;
     case ReplayAction::Kind::Date:
+    case ReplayAction::Kind::CameraPeriod:
     // Those of a gamepad and of fingers end in focus::take.
     case ReplayAction::Kind::FocusStart:
     case ReplayAction::Kind::Scroll:
@@ -503,6 +510,8 @@ void runReplay(Replay& replay, std::uint32_t now)
 {
     while (replay.next < replay.actions.size() && replay.actions[replay.next].time <= now) {
         ReplayAction action = replay.actions[replay.next++];
+        if (action.kind == ReplayAction::Kind::CameraPeriod)
+            continue; // read at startup, written once by open
         // Where the script's right edge is now.
         if (action.fromRight) {
             action.x += margin();
@@ -743,6 +752,13 @@ void hostEvents()
         // again instead of being repainted by the game. So is one of another
         // size: a Mac's window grows to the full screen in steps, and would
         // stretch what it last showed on the way.
+        case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+            g_cameraPeriodCheckedAt = 0;
+#endif
+            g_performanceContextDirty = true;
+            break;
         case SDL_EVENT_WINDOW_EXPOSED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             g_performanceContextDirty = true;
@@ -879,6 +895,7 @@ bool startup(const std::string& replayPath, const std::string& recordPath,
              const std::string& screenshotPrefix)
 {
     g_shotPrefix = screenshotPrefix;
+    g_sessionCameraPeriodUs = 0;
     g_performance.open(host::environment("HOMM3_PERF_REPORT"));
     if (!replayPath.empty()) {
         std::string text;
@@ -892,6 +909,7 @@ bool startup(const std::string& replayPath, const std::string& recordPath,
             host::log("HOMM3_INPUT_REPLAY %s: %s", replayPath.c_str(), error.c_str());
             return false;
         }
+        g_sessionCameraPeriodUs = replayCameraPeriod(replay.actions);
         for (const ReplayAction& action : replay.actions) {
             if (action.kind == ReplayAction::Kind::Date)
                 host::setVirtualDate(action.seconds);
@@ -1163,6 +1181,9 @@ bool open(const char* title, bool fullscreen)
         host::report("window", "SDL_CreateWindowAndRenderer: %s", SDL_GetError());
         return false;
     }
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    g_cameraPeriodCheckedAt = 0;
+#endif
     // The game draws nothing before the display has its last shape. A Mac takes
     // its time to fill the screen, and keeps the strip beside the camera:
     //
@@ -1178,6 +1199,17 @@ bool open(const char* title, bool fullscreen)
             g_wantedMargin = marginFor(w, h);
     }
     takeMargin();
+    if (g_recording && !g_recording->cameraPeriodWritten) {
+        // Freeze the display period before any camera movement and keep
+        // it in time-zero metadata. A replay of an older script uses 8ms;
+        // re-recording it makes that default explicit without changing it.
+        g_sessionCameraPeriodUs = platform::cameraFramePeriodUs();
+        ReplayAction camera;
+        camera.kind = ReplayAction::Kind::CameraPeriod;
+        camera.periodUs = g_sessionCameraPeriodUs;
+        recordLine(*g_recording, formatAction(camera));
+        g_recording->cameraPeriodWritten = true;
+    }
     if (g_recording && !g_replay) {
         ReplayAction action;
         action.kind = ReplayAction::Kind::Screen;
@@ -1309,8 +1341,24 @@ bool draw(const std::uint16_t* pixels)
         && SDL_RenderTexture(g_renderer, g_texture, nullptr, nullptr);
 }
 
+u64 lastPresentedPictureTime()
+{
+    return g_shownAt;
+}
+
+bool cameraFrameBatchActive()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    return g_cameraBatchDepth != 0;
+#else
+    return false;
+#endif
+}
+
 void present()
 {
+    if (cameraFrameBatchActive())
+        return;
     if (!g_dirty || !g_texture || host::currentTask() != host::kMainTask)
         return;
     if (!g_replay) {
@@ -1587,6 +1635,58 @@ bool platform::setGraphicsWidthSetting(i32 width)
 #endif
 }
 
+
+u32 platform::cameraFramePeriodUs()
+{
+    if (window::g_sessionCameraPeriodUs)
+        return window::g_sessionCameraPeriodUs;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!window::g_replay) {
+        if (!window::g_window || host::currentTask() != host::kMainTask)
+            return window::cameraPeriodForRefresh(0.0);
+
+        // SDL returns the current display's precise fractional refresh when
+        // available. Avoid polling it for every game-loop iteration.
+        const u64 now = SDL_GetTicksNS();
+        if (!window::g_cameraPeriodCheckedAt
+            || now - window::g_cameraPeriodCheckedAt >= 1000000000ULL) {
+            window::g_cameraPeriodCheckedAt = now;
+            const SDL_DisplayID display = SDL_GetDisplayForWindow(window::g_window);
+            const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+            double hz = 0.0;
+            if (mode) {
+                hz = mode->refresh_rate;
+                if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
+                    hz = static_cast<double>(mode->refresh_rate_numerator) / mode->refresh_rate_denominator;
+            }
+            window::g_cameraPeriodUs = window::cameraPeriodForRefresh(hz);
+        }
+        return window::g_cameraPeriodUs;
+    }
+#endif
+    return 8000;
+}
+
+platform::CameraFrameBatch::CameraFrameBatch()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    active = !window::g_replay && window::g_window
+        && host::currentTask() == host::kMainTask;
+    if (active)
+        ++window::g_cameraBatchDepth;
+#endif
+}
+
+platform::CameraFrameBatch::~CameraFrameBatch()
+{
+    if (!active)
+        return;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    --window::g_cameraBatchDepth;
+    // The next normal pump presents the complete dirty frame. Do not render
+    // or call input callbacks from a destructor, including during unwind.
+#endif
+}
 
 u64 platform::performanceClock()
 {

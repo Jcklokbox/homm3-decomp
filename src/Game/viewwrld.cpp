@@ -6,6 +6,7 @@
 #include "viewwrld.h"
 
 #include "advmgr.h"
+#include "mapmotion.h"
 #include "adventuremapwindow.h"
 #include "bitmap16.h"
 #include "bitmap816.h"
@@ -1725,12 +1726,11 @@ bool TViewWorldWindow::ScrollByPixels(i32 dx, i32 dy)
     const i32 scale = giViewWorldScale;
     // The view's first pixel on the map becomes the nearest square and the
     // way from there, as on the adventure map.
-    const i32 left = limit(0, origin.x * scale - m_offsetX + dx, (MAP_WIDTH - viewable_width) * scale);
-    const i32 top = limit(0, origin.y * scale - m_offsetY + dy, (MAP_HEIGHT - viewable_height) * scale);
-    const i32 column = (left + scale / 2) / scale;
-    const i32 row = (top + scale / 2) / scale;
-    const i32 offsetX = column * scale - left;
-    const i32 offsetY = row * scale - top;
+    const i32 left = mapmotion::clampWorldCamera(origin.x * scale - m_offsetX + dx, MAP_WIDTH, viewable_width, scale);
+    const i32 top = mapmotion::clampWorldCamera(origin.y * scale - m_offsetY + dy, MAP_HEIGHT, viewable_height, scale);
+    i32 column, row, offsetX, offsetY;
+    mapmotion::splitPixels(left, scale, column, offsetX);
+    mapmotion::splitPixels(top, scale, row, offsetY);
     const i32 wayX = left - (origin.x * scale - m_offsetX);
     const i32 wayY = top - (origin.y * scale - m_offsetY);
     const bool moved = column != origin.x || row != origin.y;
