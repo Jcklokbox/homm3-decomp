@@ -2,28 +2,21 @@
 #define HOMM3_MAINMENU_H
 
 #include "fixed_ints.h"
-#include "window.h"
+#include "videomenu.h"
 
 struct message;
 
 // The front end clears the pending command after taking it from gGameCommand.
 #define NO_GAME_COMMAND (-1)
 
-struct TMainMenuButtonRect {
-    i16 m_x;
-    i16 m_y;
-    i16 m_width;
-    i16 m_height;
-};
-
-class TMainMenu : public heroWindow {
+class TMainMenu : public TNativeVideoMenu {
 public:
     enum EGameCommandIDs {
-        NEW_GAME_ID = 101,
-        LOAD_GAME_ID,
-        HIGH_SCORE_ID,
-        CREDITS_ID,
-        QUIT_ID,
+        NEW_GAME_ID = videomenulayout::mainNew,
+        LOAD_GAME_ID = videomenulayout::mainLoad,
+        HIGH_SCORE_ID = videomenulayout::mainHighScore,
+        CREDITS_ID = videomenulayout::mainCredits,
+        QUIT_ID = videomenulayout::mainQuit,
         SAVE_GAME_ID,
         RESTART_ID,
         MAIN_MENU_ID
@@ -39,15 +32,10 @@ public:
     enum { NWIDGETS = 10 };
 
     TMainMenu();
-    virtual ~TMainMenu();
-    using heroWindow::DoModal;
-    void DoModal();
+    using TNativeVideoMenu::DoModal;
 
-    friend i32 MainMenuHandler(message& msg);
-
-private:
-    // The menu keeps this slot in its layout and highlights buttons directly.
-    [[maybe_unused]] widget* RolloverWidget;
+protected:
+    std::optional<i32> BeforeMenuMessage() override;
 };
 
 #endif

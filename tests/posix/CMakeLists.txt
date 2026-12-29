@@ -65,6 +65,12 @@ target_include_directories(homm3_radar_marker_tests PRIVATE "${PROJECT_SOURCE_DI
 homm3_port_cpp(homm3_radar_marker_tests)
 add_test(NAME radar_marker COMMAND homm3_radar_marker_tests)
 
+# Native front menu descriptors, stock action routing and independent hover.
+add_executable(homm3_front_menu_tests front_menu.cpp)
+target_include_directories(homm3_front_menu_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_front_menu_tests)
+add_test(NAME front_menu COMMAND homm3_front_menu_tests)
+
 # Graphics modal native layout and selection state, no retail assets needed.
 add_executable(homm3_graphics_options_tests graphics_options.cpp)
 target_include_directories(homm3_graphics_options_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")

@@ -1,42 +1,22 @@
 #ifndef HOMM3_GAMETYPEWINDOW_H
 #define HOMM3_GAMETYPEWINDOW_H
 
-#include "fixed_ints.h"
-#include "window.h"
+#include "videomenu.h"
 
-struct message;
-
-// Screen coordinates and dimensions in pixels.
-struct TGameTypeButtonRect {
-    i16 m_x;
-    i16 m_y;
-    i16 m_width;
-    i16 m_height;
-};
-
-class TGameTypeWindow : public heroWindow {
+class TGameTypeWindow : public TNativeVideoMenu {
 public:
+    // Kept as the public result IDs consumed by the new/load workflows.
     enum EWidgetIDs {
-        SINGLE_ID = 100,
-        CAMPAIGN_ID,
-        MULTIPLAYER_ID,
-        TUTORIAL_ID,
-        QUIT_ID,
-        NEW_LOAD_ID
+        SINGLE_ID = videomenulayout::typeSingle,
+        CAMPAIGN_ID = videomenulayout::typeCampaign,
+        MULTIPLAYER_ID = videomenulayout::typeMultiplayer,
+        TUTORIAL_ID = videomenulayout::typeTutorial,
+        QUIT_ID = videomenulayout::typeBack,
+        NEW_LOAD_ID = videomenulayout::typeBanner
     };
 
-    enum { NWIDGETS = 9 };
-
     TGameTypeWindow(bool loadGameMode);
-    virtual ~TGameTypeWindow();
-    using heroWindow::DoModal;
-    void DoModal();
-
-private:
-    void Update(bool loadGameMode);
-
-    // Unused by the Windows menu.
-    widget* RolloverWidget;
+    using TNativeVideoMenu::DoModal;
 };
 
 #endif

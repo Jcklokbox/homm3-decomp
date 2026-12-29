@@ -12,7 +12,6 @@
 #include "armygrp_split.h"
 #include "border.h"
 #include "button.h"
-#include "campaign.h"
 #include "campaignbrief.h"
 #include "campaignwindow.h"
 #include "castle.h"
@@ -24,14 +23,13 @@
 #include "dialogbox.h"
 #include "game.h"
 #include "gamepad.h"
-#include "gametypewindow.h"
 #include "hero.h"
 #include "hiscore.h"
 #include "iconwdgt.h"
 #include "kb.h"
 #include "kbwin.h"
 #include "levelupwindow.h"
-#include "mainmenu.h"
+#include "videomenu.h"
 #include "mousemgr.h"
 #include "overview.h"
 #include "prefs.h"
@@ -194,8 +192,7 @@ bool contains(const widget* found, i32 x, i32 y)
 // The windows whose buttons are the lines of a menu.
 bool isMenu(const heroWindow& window)
 {
-    return dynamic_cast<const TMainMenu*>(&window) || dynamic_cast<const TGameTypeWindow*>(&window)
-        || dynamic_cast<const t_campaign_type_window*>(&window)
+    return dynamic_cast<const TNativeVideoMenu*>(&window)
         || dynamic_cast<const TAdventureOptionsWindow*>(&window);
 }
 

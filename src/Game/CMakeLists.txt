@@ -109,6 +109,7 @@ target_sources(Heroes3 PRIVATE
   ../ResourceManager/lodfile.cpp
   ../ResourceManager/messages.cpp
   mainmenu.cpp
+  videomenu.cpp
   mapcell.cpp
   mapscroll.cpp
   maptext.cpp
