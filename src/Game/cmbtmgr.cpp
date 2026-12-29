@@ -1725,28 +1725,27 @@ std::vector<const army*> combatManager::BuildTurnQueue() const
     return result;
 }
 
-std::vector<const army*> combatManager::BuildNextRoundQueue() const
+std::vector<std::vector<const army*>> combatManager::BuildFollowingRounds(
+        const std::vector<const army*>& remaining,i32 slots) const
 {
-    std::vector<const army*> result;
-    if (!m_turnQueueCurrentKnown || InPlacementPhase || bBattleOver || IsQuickCombat() || !bCombatShowIt)
-        return result;
-    std::vector<battlequeue::Unit> current, projected;
-    current.reserve(NUM_SIDES*MAX_COMBAT_ARMIES);
-    projected.reserve(NUM_SIDES*MAX_COMBAT_ARMIES);
-    for (i32 side = 0; side < NUM_SIDES; ++side)
-        for (i32 index = 0; index < numArmies[side]; ++index) {
-            const army& stack = Armies[side][index];
-            auto unit = turnUnit(stack);
-            unit.dead = unit.dead || stack.numTroops <= 0;
-            current.push_back(unit);
-            if (unit.dead) continue;
-            projected.push_back(battlequeue::projectedUnit(stack,unit));
-        }
-    const auto order = battlequeue::forecastNextRound(current,std::move(projected),
-                               in_second_phase,currArmyGroup,currArmyIndex);
-    result.reserve(order.size());
-    for (const auto& entry : order)
-        result.push_back(&Armies[entry.side][entry.index]);
+    std::vector<battlequeue::Unit> remainder;
+    for (auto* stack:remaining) remainder.push_back(turnUnit(*stack));
+    const auto rounds=battlequeue::rollingRounds(remainder,currArmyGroup,slots,[&](i32 offset){
+        std::vector<battlequeue::Unit> projected;
+        for (i32 side=0;side<NUM_SIDES;++side)
+            for (i32 index=0;index<numArmies[side];++index) {
+                const auto& stack=Armies[side][index];
+                auto unit=turnUnit(stack);
+                if (!unit.dead && stack.numTroops>0)
+                    projected.push_back(battlequeue::projectedUnit(stack,unit,offset));
+            }
+        return projected;
+    });
+    std::vector<std::vector<const army*>> result;
+    for (const auto& round:rounds) {
+        result.emplace_back();
+        for (const auto& u:round) result.back().push_back(&Armies[u.side][u.index]);
+    }
     return result;
 }
 

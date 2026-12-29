@@ -225,5 +225,5 @@ int main(int argc,char** argv) {
     }
     platform::releaseSurface(front);
     platform::host::shutdown();
-    std::puts("Battle canvas: repeated 600/664/600, source width, pixel readback, input, preview and BMP pass");
+    std::puts("Battle canvas: repeated 600/640/600, source width, pixel readback, input, preview and BMP pass");
 }

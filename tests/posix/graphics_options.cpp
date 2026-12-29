@@ -102,7 +102,7 @@ void combatLayout()
             check(!overlap(envelope,other),"localized action envelope clear of every other control");
         }
     }
-    for(int canvas:{800,960,1060}) for(int height:{600,664}) {
+    for(int canvas:{800,960,1060}) for(int height:{600,640}) {
         const int margin=(canvas-800)/2;
         const Rect physical{c::x+margin,c::y,c::width,c::height};
         check(inside(physical,{0,0,canvas,height}),"native options fits both canvas heights and all widths");

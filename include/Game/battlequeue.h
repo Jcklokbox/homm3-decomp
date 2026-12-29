@@ -110,7 +110,12 @@ inline Unit projectNextRound(Unit unit, const RoundEffects& e)
 
 // Native army adapter implemented beside GetSpeed; read-only, no resource
 // access or calls into the mutating round logic.
-Unit projectedUnit(const army& stack, Unit current);
+// Number of rounds still present *before* the requested projected reset.
+constexpr i32 beforeReset(i32 timer,i32 offset) {
+    return timer>0 ? std::max(0,timer-offset+1) : timer;
+}
+constexpr bool expiredBy(i32 timer,i32 offset) { return timer>0 && timer<=offset; }
+Unit projectedUnit(const army& stack, Unit current,i32 offset=1);
 
 // ResetRound keeps the last physical army side. The next NextArmy call
 // applies the same catapult tie-side normalization as the normal selector.
@@ -131,6 +136,32 @@ inline std::vector<Unit> forecastNextRound(const std::vector<Unit>& current,
             }
     }
     return forecast(std::move(projected), false, lastSide, -1);
+}
+
+// Append whole forecast rounds until the visible belt is filled. Every round
+// starts from its own duration-adjusted snapshot, not a copy of round N+1.
+// No open-ended search, random draws or mutations of the combat manager.
+template<class Project>
+std::vector<std::vector<Unit>> rollingRounds(const std::vector<Unit>& remaining,
+        i32 lastSide,i32 slots,Project project) {
+    std::vector<std::vector<Unit>> rounds;
+    if (remaining.empty() || slots<=0) return rounds;
+    lastSide=remaining.back().side==0 && remaining.back().catapult?1:remaining.back().side;
+    i32 filled=static_cast<i32>(remaining.size());
+    for (i32 offset=1; offset<=slots && (offset==1 || filled<slots); ++offset) {
+        auto snapshot=project(offset);
+        // Don't invent an extra round when every stack on one side has vanished.
+        bool alive[2]={false,false};
+        for (const Unit& unit:snapshot)
+            if (!unit.dead && !unit.ammo && !unit.siege) alive[unit.side]=true;
+        if (!alive[0] || !alive[1]) break;
+        auto order=forecast(std::move(snapshot),false,lastSide,-1);
+        if (order.empty()) break;
+        lastSide=order.back().side==0 && order.back().catapult?1:order.back().side;
+        filled+=1+static_cast<i32>(order.size());
+        rounds.push_back(std::move(order));
+    }
+    return rounds;
 }
 
 } // namespace battlequeue

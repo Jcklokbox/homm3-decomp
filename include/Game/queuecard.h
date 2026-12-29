@@ -19,7 +19,7 @@ struct Rect {
 // 556px battlefield. All coordinates here are logical game coordinates.
 struct BarLayout {
     bool extended;
-    Rect bar,queue,log,logUp,logDown,queueUp,queueDown;
+    Rect bar,queue,log,logUp,logDown;
     Rect surrender,retreat,options,autoCombat,cast,wait,defend;
     Rect placementNext,placementEnd;
 };
@@ -27,18 +27,22 @@ constexpr BarLayout layout(bool extended)
 {
     if (!extended)
         return {false,{0,556,800,platform::kLegacyCanvasHeight-556},{214,563,400,32},{214,563,400,32},
-            {624,561,18,17},{624,580,18,17},{0,0,0,0},{0,0,0,0},
+            {624,561,18,17},{624,580,18,17},
             {54,561,48,36},{105,561,48,36},{3,561,48,36},{156,561,48,36},
             {645,561,48,36},{696,561,48,36},{747,561,48,36},
             {213,560,198,36},{419,560,198,36}};
-    return {true,{0,556,800,platform::kBattleCanvasHeight-556},{110,562,560,60},{110,626,558,32},
-        {672,625,18,17},{672,643,18,17},{672,566,18,17},{672,588,18,17},
-        {5,569,48,36},{56,569,48,36},{5,615,48,36},{56,615,48,36},
-        {721,569,48,36},{696,615,48,36},{747,615,48,36},
-        {196,591,198,36},{406,591,198,36}};
+    return {true,{0,556,800,platform::kBattleCanvasHeight-556},{101,559,599,54},{101,614,599,23},
+        {0,556,0,0},{0,556,0,0},
+        {4,560,48,36},{52,560,48,36},{4,598,48,36},{52,598,48,36},
+        {748,560,48,36},{700,598,48,36},{748,598,48,36},
+        {196,580,198,36},{406,580,198,36}};
 }
 
-constexpr i32 maxSlots(bool extended) { return extended ? 14 : 6; }
+constexpr i32 cardWidth(bool extended) { return extended?39:65; }
+constexpr i32 cardGap(bool extended) { return extended?1:2; }
+constexpr i32 maxSlots(bool extended) {
+    return (layout(extended).queue.width+cardGap(extended))/(cardWidth(extended)+cardGap(extended));
+}
 constexpr i32 pageStart(bool extended,i32 requested,i32 count) {
     return std::clamp(requested,0,std::max(0,count-maxSlots(extended)));
 }
@@ -47,37 +51,34 @@ struct Cards {
     bool extended;
     Rect region;
     i32 start,count,width,firstX;
-    static constexpr i32 gap=2;
-    constexpr Rect card(i32 slot) const { return {firstX+slot*(width+gap),region.y,width,region.height}; }
+    constexpr i32 gap() const { return cardGap(extended); }
+    constexpr Rect card(i32 slot) const { return {firstX+slot*(width+gap()),region.y,width,region.height}; }
     constexpr Rect portrait(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+2,c.width-4,c.height-19}
+        return extended ? Rect{c.x+2,c.y+2,c.width-4,c.height-20}
                         : Rect{c.x+2,c.y+1,32,c.height-2};
     }
     constexpr Rect flagBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+c.height-16,12,14}
+        return extended ? Rect{c.x+2,c.y+c.height-16,0,0}
                         : Rect{c.x+35,c.y+1,c.width-37,18};
     }
-    constexpr Rect countBox(i32 slot,bool hasFlag) const {
+    constexpr Rect countBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+(hasFlag?15:2),c.y+c.height-16,c.width-(hasFlag?17:4),14}
+        return extended ? Rect{c.x+2,c.y+c.height-16,c.width-4,14}
                         : Rect{c.x+35,c.y+20,c.width-37,11};
     }
 };
 
-// Balance the *visible* page rather than packing portraits into the left
-// edge of the bar. Large pages fill the available row; very short pages
-// remain a centered run of sensible-sized cards rather than giant tiles.
+// A slot always has the same native pitch at a given layout. The compositor
+// alone scales the UI to the user's display. Advancing turns cannot resize it.
 constexpr Cards cards(bool extended,i32 itemCount,i32 page)
 {
     const Rect region=layout(extended).queue;
     const i32 start=pageStart(extended,page,itemCount);
     const i32 count=std::clamp(itemCount-start,0,maxSlots(extended));
     if (!count) return {extended,region,start,0,0,region.x};
-    const i32 width=std::min(extended?42:76,(region.width-Cards::gap*(count-1))/count);
-    const i32 used=width*count+Cards::gap*(count-1);
-    return {extended,region,start,count,width,region.x+(region.width-used)/2};
+    return {extended,region,start,count,cardWidth(extended),region.x};
 }
 constexpr i32 slotAt(const Cards& c,i32 x,i32 y)
 {

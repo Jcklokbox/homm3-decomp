@@ -47,16 +47,12 @@ public:
         Bitmap16Bit* screen=gpWindowManager->screenBitmap;
         const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
         drawFittedNativeBitmap(leather,screen,dst,0,0);
-        const i32 sw=borderBitmap->GetWidth(),sh=borderBitmap->GetHeight();
-        // The original ICM buttons begin at x=3,y=5; keep only the thin
-        // outer trim, not the interior art or its former control holes.
-        constexpr i32 edgeX=3,edgeY=4;
-        nativeskin::forEachSlice({0,0,sw,sh},dst,edgeX,edgeY,
-            [&](nativeskin::Rect src,nativeskin::Rect target) {
-                if (src.x>=edgeX && src.x+src.width<=sw-edgeX
-                    && src.y>=edgeY && src.y+src.height<=sh-edgeY) return;
-                borderBitmap->Draw(src.x,src.y,src.width,src.height,screen,target.x,target.y,false);
-            });
+        // The stock single-row cbar contains red player details at its bottom
+        // edge. Do not repeat them as trim on this composite. Reuse the game
+        // palette from the native selection and recruit frames instead.
+        screen->FrameRect(dst.x,dst.y,dst.width,dst.height,0);
+        screen->FrameRect(dst.x+1,dst.y+1,dst.width-2,dst.height-2,gGamePalette->Palette[36]);
+        screen->FrameRect(dst.x+2,dst.y+2,dst.width-4,dst.height-4,gGamePalette->Palette[31]);
     }
 };
 
@@ -212,11 +208,11 @@ void type_combat_sub_window::DisableAllButtons()
 class TCombatQueueWidget : public bitmapBorder {
     struct Entry {
         const army* stack;
-        i32 type, count, player, round;
+        i32 type, count, player, round, hp, maxHp;
         bool current;
         bool operator==(const Entry& b) const {
             return stack==b.stack && type==b.type && count==b.count && player==b.player
-                && round==b.round && current==b.current;
+                && round==b.round && hp==b.hp && maxHp==b.maxHp && current==b.current;
         }
     };
     struct Raster {
@@ -304,22 +300,23 @@ public:
     }
     bool Refresh() {
         std::vector<Entry> next;
-        auto append=[&](const army* stack,bool future) {
+        auto append=[&](const army* stack,i32 offset) {
             const i32 count=stack->numTroopsToShowOverride!=army::NO_TROOP_COUNT_OVERRIDE
                 ? stack->numTroopsToShowOverride : stack->numTroops;
-            const i32 side=future && stack->get_spell_time(eSpellHypnotize)==1
+            const i32 side=offset && battlequeue::expiredBy(stack->get_spell_time(eSpellHypnotize),offset)
                 ? stack->group : stack->get_controlling_side();
             next.push_back({stack,stack->armyType,count,gpCombatManager->iPlayer[side],0,
-                !future && gpCombatManager->IsTurnQueueCurrent(stack)});
+                std::max(0,stack->sMonInfo.hitPoints-stack->residualDamage),stack->sMonInfo.hitPoints,
+                !offset && gpCombatManager->IsTurnQueueCurrent(stack)});
         };
         const auto current=gpCombatManager->BuildTurnQueue();
-        for (const army* stack:current) append(stack,false);
-        if (!current.empty()) {
-            const auto future=gpCombatManager->BuildNextRoundQueue();
-            if (!future.empty()) {
-                next.push_back({nullptr,0,0,-1,gpCombatManager->BattleQueueNextRoundNumber(),false});
-                for (const army* stack:future) append(stack,true);
-            }
+        for (const army* stack:current) append(stack,0);
+        const auto rounds=gpCombatManager->BuildFollowingRounds(current,queuecard::maxSlots(extended));
+        i32 offset=0;
+        for (const auto& round:rounds) {
+            next.push_back({nullptr,0,0,-1,gpCombatManager->BattleQueueNextRoundNumber()+offset,0,0,false});
+            ++offset;
+            for (const army* stack:round) append(stack,offset);
         }
         if (next==entries) return false;
         if (next.empty() || entries.empty() || next.front().stack!=entries.front().stack) page=0;
@@ -353,16 +350,18 @@ public:
             const Entry& e=entries[cards.start+i];
             const auto card=absolute(cards.card(i));
             DrawCard(card,screen,e.current);
+            if (extended) {
+                screen->FrameRect(card.x,card.y,card.width,card.height,0);
+                screen->FrameRect(card.x+1,card.y+1,card.width-2,card.height-2,
+                    gGamePalette->Palette[e.current?coloredBorderFrame::SELECTION_COLOR:36]);
+            }
             if (!e.stack) {
                 char number[16]; std::snprintf(number,sizeof(number),"%d",e.round);
                 if (extended) {
-                    Text(countFont,language::Tr("combat.queue.round"),{card.x+2,card.y+3,card.width-4,14},screen,font::HEADING);
-                    const queuecard::Rect roundBox{card.x+2,card.y+17,card.width-4,24};
+                    const queuecard::Rect roundBox{card.x+2,card.y+5,card.width-4,23};
                     if (!Text(roundFont,number,roundBox,screen,font::HEADING))
                         Text(countFont,number,roundBox,screen,font::HEADING);
-                    const queuecard::Rect forecastBox{card.x+2,card.y+42,card.width-4,15};
-                    if (!Text(countFont,language::Tr("combat.queue.forecast"),forecastBox,screen,font::PRIMARY))
-                        Text(countFont,"~",forecastBox,screen,font::PRIMARY);
+                    Text(countFont,language::Tr("combat.queue.round"),{card.x+2,card.y+31,card.width-4,16},screen,font::HEADING);
                 } else {
                     const queuecard::Rect forecastBox{card.x+2,card.y+2,card.width-4,12};
                     if (!Text(countFont,language::Tr("combat.queue.forecast"),forecastBox,screen,font::HEADING))
@@ -385,14 +384,21 @@ public:
             char number[16];
             if (e.count<STACK_COUNT_ABBREVIATION_THRESHOLD) std::snprintf(number,sizeof(number),"%d",e.count);
             else std::snprintf(number,sizeof(number),"%dk",e.count/1000);
-            bool flag=e.player>=0 && e.player<kNumPlayers && e.player<flags->GetNumFrames();
-            if (extended && flag && countFont->LongestLineWidth(number)>cards.countBox(i,true).width)
-                flag=false; // amount must not run into the flag or adjacent card
-            const auto amountBox=absolute(cards.countBox(i,flag));
+            bool flag=!extended && e.player>=0 && e.player<kNumPlayers && e.player<flags->GetNumFrames();
+            const auto amountBox=absolute(cards.countBox(i));
             if (countFont->LongestLineWidth(number)>amountBox.width && e.count>=1000)
                 std::snprintf(number,sizeof(number),"%dk",e.count/1000);
             if (countFont->LongestLineWidth(number)>amountBox.width && e.count>=1000000)
                 std::snprintf(number,sizeof(number),"%dm",e.count/1000000);
+            if (extended) {
+                const u16 team=e.player>=0 && e.player<kNumPlayers
+                    ? gPlayerPalette->Palette[e.player*32+15] : RGBto16(87,85,82);
+                screen->FillRect(amountBox.x,amountBox.y,amountBox.width,amountBox.height,team);
+                const i32 health=e.maxHp>0?static_cast<i32>(std::clamp<i64>(
+                    (static_cast<i64>(e.hp)*amountBox.width+e.maxHp-1)/e.maxHp,0,amountBox.width)):0;
+                screen->FillRect(amountBox.x,amountBox.y-2,amountBox.width,2,RGBto16(51,25,19));
+                if (health) screen->FillRect(amountBox.x,amountBox.y-2,health,2,RGBto16(14,149,38));
+            }
             if (flag) DrawIcon(flags,e.player,absolute(cards.flagBox(i)),screen);
             Text(countFont,number,amountBox,screen,font::WHITE);
             if (!extended && e.current && cardSkin->GetNumFrames()<=button::eButtonHighlighted)
@@ -413,7 +419,7 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
     m_rolloverWidget = new bitmapBackedTextWidget(bar.log.x,bar.log.y-COMBAT_AREA_HEIGHT,bar.log.width,bar.log.height,"",
         "smalfont.fnt", "cRollovr.pcx", font::PRIMARY,
         TCombatWindow::COMBAT_ROLLOVER_ID,
-        font::CENTER_JUSTIFIED, widget::TEXT_WIDGET);
+        font::CENTER_JUSTIFIED | (bar.extended?font::VERT_CENTER_JUSTIFIED:0), widget::TEXT_WIDGET);
     m_rolloverWidget->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].Rollover,
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].RightClick, true);
@@ -422,40 +428,27 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
     m_queueWidget = new TCombatQueueWidget(bar.extended);
     new_widgets.push_back(m_queueWidget);
 
-    m_logScrollUpButton = new type_func_button(bar.logUp.x,bar.logUp.y-COMBAT_AREA_HEIGHT,bar.logUp.width,bar.logUp.height,
-        TCombatWindow::COMBAT_LOG_SCROLL_UP_ID,
-        "ComSlide.def", TCombatWindow::scroll_up);
-    m_logScrollUpButton->set_help_text(
-        gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].Rollover,
-        gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].RightClick, true);
-    m_logScrollUpButton->set_disabled_frame(SLIDER_DECREASE_PRESSED);
-    m_logScrollUpButton->set_hotkey(KEYCODE_UP);
-    new_widgets.push_back(m_logScrollUpButton);
+    if (!bar.extended) {
+        m_logScrollUpButton = new type_func_button(bar.logUp.x,bar.logUp.y-COMBAT_AREA_HEIGHT,bar.logUp.width,bar.logUp.height,
+            TCombatWindow::COMBAT_LOG_SCROLL_UP_ID,
+            "ComSlide.def", TCombatWindow::scroll_up);
+        m_logScrollUpButton->set_help_text(
+            gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].Rollover,
+            gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].RightClick, true);
+        m_logScrollUpButton->set_disabled_frame(SLIDER_DECREASE_PRESSED);
+        m_logScrollUpButton->set_hotkey(KEYCODE_UP);
+        new_widgets.push_back(m_logScrollUpButton);
 
-    m_logScrollDownButton = new type_func_button(bar.logDown.x,bar.logDown.y-COMBAT_AREA_HEIGHT,bar.logDown.width,bar.logDown.height,
-        TCombatWindow::COMBAT_LOG_SCROLL_DOWN_ID,
-        "ComSlide.def", TCombatWindow::scroll_down,
-        SLIDER_INCREASE_FRAME, SLIDER_INCREASE_PRESSED);
-    m_logScrollDownButton->set_help_text(
-        gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].Rollover,
-        gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].RightClick, true);
-    m_logScrollDownButton->set_hotkey(KEYCODE_DOWN);
-    m_logScrollDownButton->set_disabled_frame(SLIDER_INCREASE_PRESSED);
-    new_widgets.push_back(m_logScrollDownButton);
-
-    if (bar.extended) {
-        placeNativeControl(m_logScrollUpButton,bar.logUp);
-        placeNativeControl(m_logScrollDownButton,bar.logDown);
-        m_queueUpButton=new type_func_button(bar.queueUp.x,bar.queueUp.y-COMBAT_AREA_HEIGHT,bar.queueUp.width,bar.queueUp.height,
-            TCombatWindow::COMBAT_QUEUE_PREV_ID,"ComSlide.def",TCombatWindow::queue_previous);
-        m_queueDownButton=new type_func_button(bar.queueDown.x,bar.queueDown.y-COMBAT_AREA_HEIGHT,bar.queueDown.width,bar.queueDown.height,
-            TCombatWindow::COMBAT_QUEUE_NEXT_ID,"ComSlide.def",TCombatWindow::queue_next,
-            SLIDER_INCREASE_FRAME,SLIDER_INCREASE_PRESSED);
-        placeNativeControl(m_queueUpButton,bar.queueUp);
-        placeNativeControl(m_queueDownButton,bar.queueDown);
-        m_queueUpButton->set_disabled_frame(SLIDER_DECREASE_PRESSED);
-        m_queueDownButton->set_disabled_frame(SLIDER_INCREASE_PRESSED);
-        new_widgets.push_back(m_queueUpButton); new_widgets.push_back(m_queueDownButton);
+        m_logScrollDownButton = new type_func_button(bar.logDown.x,bar.logDown.y-COMBAT_AREA_HEIGHT,bar.logDown.width,bar.logDown.height,
+            TCombatWindow::COMBAT_LOG_SCROLL_DOWN_ID,
+            "ComSlide.def", TCombatWindow::scroll_down,
+            SLIDER_INCREASE_FRAME, SLIDER_INCREASE_PRESSED);
+        m_logScrollDownButton->set_help_text(
+            gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].Rollover,
+            gCombatWindowHelp[COMBAT_HELP_LOG_SCROLL].RightClick, true);
+        m_logScrollDownButton->set_hotkey(KEYCODE_DOWN);
+        m_logScrollDownButton->set_disabled_frame(SLIDER_INCREASE_PRESSED);
+        new_widgets.push_back(m_logScrollDownButton);
     }
 
     for (std::vector<widget*>::iterator it = new_widgets.begin(); it != new_widgets.end(); ++it) {
@@ -464,9 +457,9 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
             AddWidget(*it, APPEND_PRIORITY);
     }
 
-    m_logScrollUpButton->send_message(widget::WIDGET_SET_STATUS,
+    if (m_logScrollUpButton) m_logScrollUpButton->send_message(widget::WIDGET_SET_STATUS,
         widget::WIDGET_DIMMED);
-    m_logScrollDownButton->send_message(widget::WIDGET_SET_STATUS,
+    if (m_logScrollDownButton) m_logScrollDownButton->send_message(widget::WIDGET_SET_STATUS,
         widget::WIDGET_DIMMED);
 }
 
@@ -487,8 +480,7 @@ void TCombatControlSubWindow::UpdateScrollButtons()
     };
     mark(m_logScrollUpButton,up);
     mark(m_logScrollDownButton,down);
-    mark(m_queueUpButton,m_queueVisible&&m_queueWidget->Previous());
-    mark(m_queueDownButton,m_queueVisible&&m_queueWidget->Next());
+
 }
 
 void TCombatControlSubWindow::set_rollover_buttons(i32 start, i32 count)
@@ -527,12 +519,11 @@ void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool upda
     if (m_extended || m_queueVisible) m_queueWidget->Draw();
     // Do not paint the log over the independently owned chat field.
     if (m_logVisible) m_rolloverWidget->Draw();
-    m_logScrollUpButton->Draw();
-    m_logScrollDownButton->Draw();
-    if (m_queueUpButton) m_queueUpButton->Draw();
-    if (m_queueDownButton) m_queueDownButton->Draw();
+    if (m_logScrollUpButton) m_logScrollUpButton->Draw();
+    if (m_logScrollDownButton) m_logScrollDownButton->Draw();
+
     const auto bar=queuecard::layout(m_extended);
-    const i32 left=std::min(bar.queue.x,bar.log.x),right=bar.logUp.x+bar.logUp.width;
+    const i32 left=std::min(bar.queue.x,bar.log.x),right=m_extended?bar.queue.x+bar.queue.width:bar.logUp.x+bar.logUp.width;
     gpWindowManager->UpdateScreen(left+ParentWindow->x,bar.bar.y+ParentWindow->y,right-left,bar.bar.height);
     m_queueDirty=false;
 }

@@ -4260,16 +4260,16 @@ i32 army::GetSpeed() const
                                       slow && !siege ? slowPenalty : 1.0f);
 }
 
-battlequeue::Unit battlequeue::projectedUnit(const army& stack, Unit unit)
+battlequeue::Unit battlequeue::projectedUnit(const army& stack, Unit unit,i32 offset)
 {
-    const bool slowRemains = remainsAfterRound(stack.get_spell_time(eSpellMuckAndMire));
+    const bool slowRemains = remainsAfterRound(beforeReset(stack.get_spell_time(eSpellMuckAndMire),offset));
     const RoundEffects effects {
         stack.sMonInfo.speed,
-        !unit.siege && stack.get_spell_time(eSpellPrayer)==1 ? stack.prayerBonus : 0,
-        !unit.siege && stack.get_spell_time(eSpellTailWind)==1 ? stack.tailwindBonus : 0,
+        !unit.siege && expiredBy(stack.get_spell_time(eSpellPrayer),offset) ? stack.prayerBonus : 0,
+        !unit.siege && expiredBy(stack.get_spell_time(eSpellTailWind),offset) ? stack.tailwindBonus : 0,
         slowRemains, slowRemains && !unit.siege ? stack.slowPenalty : 1.0f,
-        stack.get_spell_time(eSpellBlind),stack.get_spell_time(eSpellStoneGaze),
-        stack.get_spell_time(eSpellParalyze),stack.iRoundsLeftBeforeVanish
+        beforeReset(stack.get_spell_time(eSpellBlind),offset),beforeReset(stack.get_spell_time(eSpellStoneGaze),offset),
+        beforeReset(stack.get_spell_time(eSpellParalyze),offset),beforeReset(stack.iRoundsLeftBeforeVanish,offset)
     };
     return projectNextRound(unit,effects);
 }

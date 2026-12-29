@@ -996,6 +996,14 @@ i32 combatManager::ProcessCombatMsg(message& msg)
             }
             break;
 
+        case KEYCODE_PAGE_UP:
+        case KEYCODE_PAGE_DOWN:
+            if (mainWindow && mainWindow->height>SCREEN_HEIGHT && mainWindow->QueueEnabled()
+                    && !InPlacementPhase && !gbInDialog && mainWindow->m_controlSubWindow
+                    && (!mainWindow->m_chatEdit || !mainWindow->m_chatEdit->focus))
+                mainWindow->m_controlSubWindow->PageQueue(msg.codeX==KEYCODE_PAGE_UP?-1:1);
+            break;
+
         case KEYCODE_Z:
             if (!InPlacementPhase && mainWindow
                 && !(msg.qualifier & (MESSAGE_MODIFIER_CONTROL_KEYS | MESSAGE_MODIFIER_ALT

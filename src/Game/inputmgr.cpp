@@ -1,3 +1,4 @@
+#include "combatwindow.h"
 #include <string.h>
 
 #include "inputmgr.h"
@@ -73,7 +74,8 @@ void MouseMessageHandler(i32 id, const platform::InputEvent& event)
         return;
     if (id == MESSAGE_MOUSE_WHEEL
         && (!gpWindowManager || !event.wheelSteps
-            || !gpWindowManager->CanZoomAdventureMapAt(event.x, event.y)))
+            || (!gpWindowManager->CanZoomAdventureMapAt(event.x, event.y)
+                && !TCombatWindow::WheelAt(event.x,event.y,0))))
         return;
     gpInputManager->bufferBusy = 1;
     e = &gpInputManager->iBuffer[gpInputManager->iTail];

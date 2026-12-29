@@ -1,3 +1,4 @@
+#include "combatwindow.h"
 #include <stdio.h>
 
 #include "winmgr.h"
@@ -126,6 +127,7 @@ i32 heroWindowManager::Main(message& msg)
     if (msg.id == MESSAGE_MOUSE_WHEEL) {
         if (CanZoomAdventureMapAt(msg.mouseX, msg.mouseY))
             gpAdvManager->ZoomMapBy(static_cast<i32>(msg.extra), msg.mouseX, msg.mouseY);
+        else TCombatWindow::WheelAt(msg.mouseX,msg.mouseY,static_cast<i32>(msg.extra));
         return MESSAGE_DISPATCH_CONSUME;
     }
     i32 result = 0;

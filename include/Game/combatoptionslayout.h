@@ -52,8 +52,8 @@ constexpr Rect queueCheck = leftCheck(3);
 constexpr Rect queueLabel = leftLabel(3);
 constexpr Rect graphics = {263,351,221,28};
 constexpr i32 actionCount = 4;
-constexpr Rect action(i32 index) { return {39+111*index,450,100,48}; }
-constexpr Rect reset = {action(3).x,391,100,48};
+constexpr Rect action(i32 index) { return {39+111*index,441,100,48}; }
+constexpr Rect reset = {action(3).x,384,100,48};
 
 // Stock translated DEFs retain their native pixels. Allow a few pixels
 // of locale-specific difference while keeping all neighboring slots clear.

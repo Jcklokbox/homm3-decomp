@@ -559,21 +559,21 @@ void combatDiagnostic()
         label(image,r,text);
     };
     for(bool extended:{false,true}) {
-        const auto layout=qc::layout(extended);const int H=extended?664:600;
+        const auto layout=qc::layout(extended);const int H=extended?platform::kBattleCanvasHeight:600;
         Bitmap16Bit battle(800,H);battle.FillRect(0,0,800,H,0x2104);
         battle.FillRect(0,540,800,16,0x6328); // board sentinel strip, never altered by bar
         drawFittedNativeBitmap(&skin,&battle,{layout.bar.x,layout.bar.y,layout.bar.width,layout.bar.height},3,3);
         box(battle,layout.surrender,"S");box(battle,layout.retreat,"R");box(battle,layout.options,"O");
         box(battle,layout.autoCombat,"A");box(battle,layout.cast,"C");box(battle,layout.wait,"W");box(battle,layout.defend,"D");
-        box(battle,layout.logUp,"U");box(battle,layout.logDown,"D");
-        if(extended) {box(battle,layout.log,"SYNTHETIC SEPARATE COMBAT LOG");box(battle,layout.queueUp,"U");box(battle,layout.queueDown,"D");}
+        if (extended) box(battle,layout.log,"SYNTHETIC SEPARATE COMBAT LOG");
+        else {box(battle,layout.logUp,"U");box(battle,layout.logDown,"D");}
         const auto cards=qc::cards(extended,extended?14:6,0);
         for(int i=0;i<cards.count;++i) {
             const auto r=cards.card(i);
             drawFittedNativeBitmap(&skin,&battle,{r.x,r.y,r.width,r.height},3,3);
             if(i==0) battle.FrameRect(r.x,r.y,r.width,r.height,0xffe0);
             if(extended&&i==7) {label(battle,r,"R 2");continue;}
-            const auto pane=cards.portrait(i),flag=cards.flagBox(i),count=cards.countBox(i,true);
+            const auto pane=cards.portrait(i),flag=cards.flagBox(i),count=cards.countBox(i);
             const auto fitted=qc::fit({0,0,65,47},pane);
             // Invented colored polygon-like silhouette on transparent canvas.
             std::vector<u8> raw(65*47,0);
@@ -585,15 +585,12 @@ void combatDiagnostic()
             sp.DrawInterface(0,0,65,47,b.GetMap(),0,0,65,47,b.GetPitch(),palette,false);
             qc::scaleCoverage(65,47,fitted,[&](int x,int y){return qc::Pixel{*a.GetMap(x,y),*a.GetMap(x,y)==*b.GetMap(x,y)};},
                 [&](int x,int y){return *battle.GetMap(x,y);},[&](int x,int y,u16 p){*battle.GetMap(x,y)=p;});
-            battle.FillRect(flag.x+1,flag.y+1,std::max(1,flag.width-2),std::max(1,flag.height-2),palette.Palette[15+i%3]);
+            if (!extended) battle.FillRect(flag.x+1,flag.y+1,std::max(1,flag.width-2),std::max(1,flag.height-2),palette.Palette[15+i%3]);
             char text[16];std::snprintf(text,sizeof(text),"%d",i==4?9999:23+i*3);
-            // This synthetic font has a 6px advance; mirror the production
-            // flag-drop fit concept when 4 digits exceed the flagged pane.
-            const bool flagFits=diagnostic.LongestLineWidth(text)<=count.width;
-            if(!flagFits) drawFittedNativeBitmap(&skin,&battle,{flag.x,flag.y,flag.width,flag.height},1,1);
-            label(battle,cards.countBox(i,flagFits),text);
+            if (extended) battle.FillRect(count.x,count.y,count.width,count.height,palette.Palette[15+i%3]);
+            label(battle,count,text);
         }
-        save(extended?"queue-664-synthetic.ppm":"queue-600-synthetic.ppm",battle,0,540,800,H-540);
+        save(extended?"queue-640-synthetic.ppm":"queue-600-synthetic.ppm",battle,0,540,800,H-540);
     }
     Bitmap16Bit options(c::width,c::height);options.FillRect(0,0,c::width,c::height,0x4a45);
     options.FrameRect(0,0,c::width,c::height,0xbdf0);options.FrameRect(3,3,c::width-6,c::height-6,0xbdf0);

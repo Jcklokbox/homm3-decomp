@@ -307,7 +307,26 @@ bool TCombatWindow::ProcessRightSelect(const message& msg)
     return true;
 }
 
-const i32 g_visibleLogLines = 2;
+static i32 visibleLogLines(const TCombatWindow& window) { return window.height>SCREEN_HEIGHT?1:2; }
+
+// steps == 0 only checks eligibility before queuing the native input. The
+// dispatch call rechecks ownership so a modal never consumes stale scroll.
+bool TCombatWindow::WheelAt(i32 px,i32 py,i32 steps) {
+    auto* w=g_combatWindow;
+    if (!w || !w->m_controlSubWindow || !gpWindowManager->IsTopWindow(w)
+        || w->IsAsleep() || w->height<=SCREEN_HEIGHT || !gpCombatManager
+        || gpCombatManager->InPlacementPhase || gpCombatManager->bBattleOver
+        || w->m_queueTargeting || (w->m_chatEdit && w->m_chatEdit->focus)) return false;
+    const auto layout=queuecard::layout(true);
+    px-=w->x; py-=w->y;
+    if (w->QueueEnabled() && layout.queue.contains(px,py)) {
+        if (steps) w->m_controlSubWindow->PageQueue(steps>0?-1:1);
+        return true;
+    }
+    if (!layout.log.contains(px,py)) return false;
+    if (steps) w->scroll_rollover(steps>0?-1:1);
+    return true;
+}
 const i32 g_messageHoldMs = 3000;
 
 // Keep the combat log hidden while the chat field has focus.
@@ -357,7 +376,7 @@ void TCombatWindow::show_messages(i32 start)
     std::string result;
     m_combatMessageStart = start;
     result = *m_combatMessages[start];
-    if (start + 1 < m_combatMessages.size()) {
+    if (visibleLogLines(*this)>1 && start + 1 < m_combatMessages.size()) {
         result += '\n';
         result += *m_combatMessages[start + 1];
     }
@@ -375,7 +394,7 @@ void TCombatWindow::scroll_rollover(i32 delta)
     if (m_controlSubWindow->ScrollQueue(delta))
         return;
     i32 start = m_combatMessageStart;
-    i32 last = m_combatMessages.size() - g_visibleLogLines;
+    i32 last = m_combatMessages.size() - visibleLogLines(*this);
     start += delta;
     if (start > last)
         start = last;
@@ -401,26 +420,6 @@ i32 TCombatWindow::scroll_down(message& msg)
         && !(msg.qualifier & MESSAGE_MODIFIER_RIGHT)) {
         TCombatWindow* window = static_cast<TCombatWindow*>(msg.window);
         window->scroll_rollover(1);
-        return 1;
-    }
-    return 0;
-}
-
-i32 TCombatWindow::queue_previous(message& msg)
-{
-    if (msg.codeX==widget::WIDGET_DESELECT && !(msg.qualifier&MESSAGE_MODIFIER_RIGHT)) {
-        auto* window=static_cast<TCombatWindow*>(msg.window);
-        if (window->m_controlSubWindow) window->m_controlSubWindow->PageQueue(-1);
-        return 1;
-    }
-    return 0;
-}
-
-i32 TCombatWindow::queue_next(message& msg)
-{
-    if (msg.codeX==widget::WIDGET_DESELECT && !(msg.qualifier&MESSAGE_MODIFIER_RIGHT)) {
-        auto* window=static_cast<TCombatWindow*>(msg.window);
-        if (window->m_controlSubWindow) window->m_controlSubWindow->PageQueue(1);
         return 1;
     }
     return 0;
@@ -474,8 +473,8 @@ void TCombatWindow::combat_message(const char* new_text,
         }
     }
 
-    if (m_recentMessageLines > g_visibleLogLines)
-        m_recentMessageLines = g_visibleLogLines;
+    if (m_recentMessageLines > visibleLogLines(*this))
+        m_recentMessageLines = visibleLogLines(*this);
     if (!m_controlSubWindow)
         return;
     show_messages(m_combatMessages.size() - m_recentMessageLines);

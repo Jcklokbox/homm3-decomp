@@ -147,11 +147,12 @@ void cardGeometry()
     for (bool extended:{false,true}) {
         const auto layout=qc::layout(extended);
         check(layout.bar.x==0 && layout.bar.y==556 && layout.bar.width==800 &&
-              layout.bar.height==(extended?108:44),"battlefield y0..555 unchanged; explicit 600/664 control band");
+              layout.bar.height==(extended?84:44),"battlefield y0..555 unchanged; explicit 600/640 control band");
         std::vector<qc::Rect> regions{layout.surrender,layout.retreat,layout.options,layout.autoCombat,
-            layout.cast,layout.wait,layout.defend,layout.logUp,layout.logDown,layout.queue};
-        if(extended) {regions.push_back(layout.log);regions.push_back(layout.queueUp);regions.push_back(layout.queueDown);}
-        else check(layout.queue.x==layout.log.x && layout.queue.y==layout.log.y &&
+            layout.cast,layout.wait,layout.defend,layout.queue};
+        if(extended) regions.push_back(layout.log);
+        if(!extended) {regions.push_back(layout.logUp);regions.push_back(layout.logDown);}
+        if (!extended) check(layout.queue.x==layout.log.x && layout.queue.y==layout.log.y &&
                    layout.queue.width==layout.log.width && layout.queue.height==layout.log.height,
                    "legacy compact fallback deliberately shares queue/log area");
         for(size_t i=0;i<regions.size();++i) {
@@ -166,7 +167,7 @@ void cardGeometry()
             const int margin=(canvas-800)/2;
             for(auto r:regions) {
                 r.x+=margin;
-                check(inside(r,{0,0,canvas,extended?664:600}),"wide physical hit regions remain within canvas");
+                check(inside(r,{0,0,canvas,extended?640:600}),"wide physical hit regions remain within canvas");
             }
         }
         for (int entries=0;entries<=60;++entries) for(int page=-2;page<=65;++page) {
@@ -178,13 +179,13 @@ void cardGeometry()
                 continue;
             }
             const auto first=cards.card(0), last=cards.card(cards.count-1);
-            check(first.x-layout.queue.x>=0 && layout.queue.x+layout.queue.width-last.x-last.width>=0 &&
-                  std::abs((first.x-layout.queue.x)-(layout.queue.x+layout.queue.width-last.x-last.width))<=1,
-                  "sparse and full pages balanced within actual queue region");
+            check(first.x==layout.queue.x && cards.width==qc::cardWidth(extended)
+                  && last.x+last.width<=layout.queue.x+layout.queue.width,
+                  "fixed native slot size and left origin independent of page, round or population");
             for(int slot=0;slot<cards.count;++slot) {
                 const auto card=cards.card(slot),portrait=cards.portrait(slot), flag=cards.flagBox(slot),
-                    number=cards.countBox(slot,true),neutralNumber=cards.countBox(slot,false);
-                check(inside(card,layout.queue) && inside(portrait,card) && inside(flag,card) &&
+                    number=cards.countBox(slot),neutralNumber=cards.countBox(slot);
+                check(inside(card,layout.queue) && inside(portrait,card) && (extended?flag.width==0:inside(flag,card)) &&
                       inside(number,card) && inside(neutralNumber,card),"card all visual parts within card/queue clip");
                 check(!overlap(portrait,number) && !overlap(portrait,neutralNumber) &&
                       !overlap(portrait,flag) && !overlap(flag,number),
@@ -214,6 +215,21 @@ void cardGeometry()
     }
     std::printf("Battle queue card geometry: %u nonempty page states, both heights and 3 widths\n",cases);
 }
+void streamingHorizon()
+{
+    std::vector<Unit> live{basic(0,0,9),basic(1,0,7),basic(1,1,5),basic(1,2,5),basic(0,1,4)};
+    std::vector<Unit> remain{live[0],live[1]};
+    auto rounds=battlequeue::rollingRounds(remain,1,qc::maxSlots(true),[&](int n){
+        auto v=live; if(n>1) v[0].dead=true; return v;
+    });
+    check(rounds.size()==3 && rounds[0].size()==5 && rounds[1].size()==4 && rounds[2].size()==4,
+          "two remaining + next complete round + rolling subsequent rounds, projected expiry");
+    check(battlequeue::expiredBy(2,2) && !battlequeue::expiredBy(2,1) && !battlequeue::expiredBy(-1,5)
+          && battlequeue::beforeReset(3,2)==2 && battlequeue::beforeReset(-1,5)==-1,"bounded durations");
+    check(battlequeue::rollingRounds(remain,1,15,[&](int){return std::vector<Unit>{live[0]};}).empty(),
+          "no manufactured future when one side has vanished");
+}
+
 void nextRoundProjection()
 {
     using battlequeue::RoundEffects;
@@ -253,5 +269,5 @@ void nextRoundProjection()
 
 int main()
 {
-    priorityParity(); queues(); cardGeometry(); nextRoundProjection();
+    priorityParity(); queues(); cardGeometry(); nextRoundProjection(); streamingHorizon();
 }
