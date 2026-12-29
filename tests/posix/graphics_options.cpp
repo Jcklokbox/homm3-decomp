@@ -2,6 +2,7 @@
 // keyboard/selection state. Proprietary sprite and font appearance is not
 // mocked or claimed verified here.
 #include "Game/graphicsoptions.h"
+#include "Game/combatoptionslayout.h"
 #include "Game/nativeskin.h"
 
 #include <array>
@@ -40,6 +41,28 @@ constexpr Rect shift(Rect r, int x, int y)
     return {r.x+x,r.y+y,r.width,r.height};
 }
 
+void combatLayout()
+{
+    namespace c = combatoptionslayout;
+    const Rect screen{0,0,800,600};
+    const Rect modal{0,0,c::width,c::height};
+    check(inside({c::x,c::y,c::width,c::height},screen),"combat options inside game screen");
+    check(c::backgroundTop.y+c::backgroundTop.height==c::backgroundBottom.y,
+          "combat background joins at native bottom band");
+    check(c::backgroundBottom.y+c::backgroundBottom.height==c::height,
+          "combat background fills new modal");
+    const Rect old{0,0,c::width,c::originalContent};
+    const std::array<Rect,6> controls{{c::queueCheck,c::queueLabel,c::graphics,
+      c::action(0),c::action(1),c::action(2)}};
+    for(size_t i=0;i<controls.size();++i) {
+        check(inside(controls[i],modal) && !overlap(controls[i],old),
+              "new combat controls inside modal and below native controls");
+        for(size_t j=i+1;j<controls.size();++j)
+            check(!overlap(controls[i],controls[j]),"combat controls do not overlap");
+    }
+    check(c::backgroundBottomSource.y+c::backgroundBottomSource.height==c::originalHeight,
+          "combat panel retains native bottom edge");
+}
 void layout()
 {
     const Rect modal = {0,0,dialogWidth,dialogHeight};
@@ -331,6 +354,7 @@ void textBudget()
 int main()
 {
     layout();
+    combatLayout();
     skinAndCaption();
     selection();
     textBudget();

@@ -19,6 +19,7 @@
 #include "ai_combat.h"
 #include "ai_player.h"
 #include "cmbtmgr.h"
+#include "battlescenarioexit.h"
 #include "command.h"
 #include "creature_bank.h"
 #include "creaturetype.h"
@@ -5036,7 +5037,27 @@ i32 advManager::DoCombat(type_point point, hero* leftHero,
         gAdvDisposeLevel = ADV_KEEP_GRAPHICS_HIGH_MEMORY;
     else if (giHighMemBuffer > 900)
         gAdvDisposeLevel = ADV_KEEP_GRAPHICS;
-    gpExec->CallManager(gpCombatManager);
+    try {
+        gpExec->CallManager(gpCombatManager);
+    } catch (const battleexit::Request&) {
+        // CallManager has already closed the combat manager. Restore
+        // adventure-session invariants, but do not apply a battle outcome,
+        // advance the map event, level heroes, or run any victory checks.
+        gAdvDisposeLevel = ADV_RELEASE_GRAPHICS;
+        bShowIt = bSaveShowIt;
+        giCurPlayer = iSavePlayer;
+        gpCurPlayer = &gpGame->player[giCurPlayer];
+        giCurPlayerBit = static_cast<u8>(1 << giCurPlayer);
+        gbInCombat = 0;
+        gbProcessingCombatAction = 0;
+        gbRetreatWin = false;
+        gbSurrenderWin = false;
+        bHeroMoving = false;
+        bCurHeroMobile = false;
+        bSpecialHideCursor = 0;
+        gbHitEvent = 0;
+        throw;
+    }
     gpMouseManager->SetPointer(ADV_ARROW_POINTER, mouseManager::ADVENTURE_SET);
     gpMouseManager->ShowPointer(true);
     gAdvDisposeLevel = ADV_RELEASE_GRAPHICS;

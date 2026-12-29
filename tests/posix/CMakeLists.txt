@@ -53,6 +53,12 @@ homm3_port_cpp(homm3_map_drag_tests)
 target_compile_options(homm3_map_drag_tests PRIVATE -Wno-unused-parameter)
 add_test(NAME map_drag COMMAND homm3_map_drag_tests)
 
+# Typed scenario exit (Load / Restart / Main Menu) and policy gates.
+add_executable(homm3_battle_scenario_exit_tests battle_scenario_exit.cpp)
+target_include_directories(homm3_battle_scenario_exit_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_battle_scenario_exit_tests)
+add_test(NAME battle_scenario_exit COMMAND homm3_battle_scenario_exit_tests)
+
 # Native minimap marker raster and clipping, independent of retail assets.
 add_executable(homm3_radar_marker_tests radar_marker.cpp)
 target_include_directories(homm3_radar_marker_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
@@ -100,6 +106,19 @@ add_executable(homm3_names names.cpp)
 target_link_libraries(homm3_names PRIVATE Platform)
 homm3_port_cpp(homm3_names)
 add_test(NAME names COMMAND homm3_names)
+
+# Deterministic battle selector parity and remaining-turn forecast.
+add_executable(homm3_battle_queue_tests battle_queue.cpp)
+target_include_directories(homm3_battle_queue_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_battle_queue_tests)
+add_test(NAME battle_queue COMMAND homm3_battle_queue_tests)
+
+# Battle opening cue is a nonblocking, independently mixed owned sample.
+add_executable(homm3_battle_audio_tests battle_audio.cpp)
+target_link_libraries(homm3_battle_audio_tests PRIVATE Platform)
+homm3_port_cpp(homm3_battle_audio_tests)
+add_test(NAME battle_audio COMMAND homm3_battle_audio_tests "${CMAKE_CURRENT_BINARY_DIR}/battle-audio")
+set_tests_properties(battle_audio PROPERTIES TIMEOUT 15)
 
 # The delays between the player and the game, recording and not. They are
 # real time, so no other test runs beside them.
@@ -149,6 +168,13 @@ add_test(NAME text COMMAND homm3_text_tests)
 # Every string the game shows is behind a code, and the tools of the
 # languages catch what they are for (docs/localization.md).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Link ordinary game objects to an alternate synthetic battle fixture main.
+# This avoids a separate copy of engine code or requiring retail assets.
+if(HOMM3_PLATFORM STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
+  add_test(NAME battle_range COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/battle_range_test.py" "${PROJECT_BINARY_DIR}")
+  set_tests_properties(battle_range PROPERTIES TIMEOUT 60)
+endif()
 add_test(NAME messages
   COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/check_messages.py")
 add_test(NAME language_tools

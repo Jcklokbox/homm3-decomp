@@ -207,6 +207,8 @@ static const char* const g_prefCombatShadeLevel =
     "Combat Shade Level";
 static const char* const g_prefCombatArmyInfoLevel =
     "Combat Army Info Level";
+static const char* const g_prefCombatBattleQueue =
+    "Battle Queue";
 static const char* const g_prefCombatSpeed =
     "Combat Speed";
 static const char* const g_prefCombatAutoCreatures =
@@ -275,6 +277,7 @@ void SetDefaultCombatOptions()
     gConfig.bCombatShowMouseHex = 0;
     gConfig.iCombatGridLevel = 0;
     gConfig.iCombatViewArmy = TCombatOptionsWindow::CREATURE_INFO_LEVEL_NONE;
+    gConfig.bCombatBattleQueue = 1;
     gConfig.iCombatSpeed = COMBAT_SPEED_SLOW;
     gConfig.AutoCreatures = 1;
     gConfig.AutoSpells = 1;
@@ -355,6 +358,7 @@ static void ReadPrefsFromRegistry()
         platform::readSetting(key, g_prefShowCombatMouseHex, &gConfig.bCombatShowMouseHex, &cbData);
         platform::readSetting(key, g_prefCombatShadeLevel, &gConfig.iCombatGridLevel, &cbData);
         platform::readSetting(key, g_prefCombatArmyInfoLevel, &gConfig.iCombatViewArmy, &cbData);
+        gConfig.bCombatBattleQueue = readRegistryDword(key, g_prefCombatBattleQueue, 1) != 0;
         platform::readSetting(key, g_prefCombatAutoCreatures, &gConfig.AutoCreatures, &cbData);
         platform::readSetting(key, g_prefCombatAutoSpells, &gConfig.AutoSpells, &cbData);
         platform::readSetting(key, g_prefCombatCatapult, &gConfig.AutoCatapult, &cbData);
@@ -425,6 +429,7 @@ void WritePrefsToRegistry()
         platform::writeNumber(key, g_prefShowCombatMouseHex, &gConfig.bCombatShowMouseHex);
         platform::writeNumber(key, g_prefCombatShadeLevel, &gConfig.iCombatGridLevel);
         platform::writeNumber(key, g_prefCombatArmyInfoLevel, &gConfig.iCombatViewArmy);
+        platform::writeNumber(key, g_prefCombatBattleQueue, &gConfig.bCombatBattleQueue);
         platform::writeNumber(key, g_prefCombatAutoCreatures, &gConfig.AutoCreatures);
         platform::writeNumber(key, g_prefCombatAutoSpells, &gConfig.AutoSpells);
         platform::writeNumber(key, g_prefCombatCatapult, &gConfig.AutoCatapult);

@@ -11,6 +11,8 @@
 
 #include "combatcontrolsubwindow.h"
 #include "combatoptionswindow.h"
+#include "battlescenarioexit.h"
+#include "mainmenu.h"
 #include "combatresultswindow.h"
 #include "combatwindow.h"
 #include "command.h"
@@ -30,6 +32,8 @@
 #include "prefs.h"
 #include "soundmgr.h"
 #include "textresource.h"
+#include "textntry.h"
+#include "Platform/Input.h"
 #include "widget.h"
 
 // Ballistics gives the player manual control. Under automatic control,
@@ -629,12 +633,77 @@ bool combatManager::is_computer_action(const army* currentArmy) const
     return iPlayer[side] == NO_PLAYER || !gpGame->IsHuman(iPlayer[side]);
 }
 
+// Full history uses the same native dialog and text scroller as scenario
+// information and long game messages, including network/turn-timeout handling.
+static bool canShowCombatLog(const combatManager& manager)
+{
+    const TCombatWindow* window = manager.mainWindow;
+    return window && !manager.IsQuickCombat() && manager.bCombatShowIt
+        && !manager.bBattleOver && !manager.InPlacementPhase
+        && !gbProcessingCombatAction && !gbInDialog && manager.gbThisNetHasControl
+        && gpWindowManager->IsTopWindow(window) && !window->IsAsleep()
+        && (!window->m_chatEdit || !window->m_chatEdit->focus)
+        && !window->m_combatMessages.empty();
+}
+
+static bool combatLogUnderPointer(const TCombatWindow& window, const message& msg)
+{
+    const auto* controls = dynamic_cast<const TCombatControlSubWindow*>(window.m_controlSubWindow);
+    if (!controls || !controls->m_logVisible || controls->m_queueVisible)
+        return false;
+    const widget* log = controls->m_rolloverWidget;
+    if (!log || (log->status & (widget::WIDGET_ACTIVE | widget::WIDGET_DRAWN))
+                    != (widget::WIDGET_ACTIVE | widget::WIDGET_DRAWN))
+        return false;
+    return msg.mouseX >= window.x + log->x && msg.mouseX < window.x + log->x + log->width
+        && msg.mouseY >= window.y + log->y && msg.mouseY < window.y + log->y + log->height;
+}
+
+static void showCombatLog(const TCombatWindow& window)
+{
+    TNormalDialogInfo info{};
+    for (const std::string* line : window.m_combatMessages) {
+        if (!info.dialog_text.empty())
+            info.dialog_text += '\n';
+        info.dialog_text += *line;
+    }
+    info.width = 640;
+    info.height = 512;
+    info.x = (SCREEN_WIDTH - info.width) / 2;
+    info.y = (SCREEN_HEIGHT - info.height) / 2;
+    info.text_widget_x = 25;
+    info.text_widget_y = 30;
+    info.text_widget_width = 590;
+    info.text_widget_height = 400;
+    info.m_useTextScroller = true;
+    // Both stock buttons simply dismiss this read-only view.
+    info.iMBType = NORMAL_DIALOG_OK_CANCEL;
+    info.iSpecial = NORMAL_DIALOG_NO_SPECIAL;
+    for (auto& icon : info.icons)
+        icon.set(const_no_resource, -1);
+    const i32 priorReturn = gpWindowManager->dialogReturn;
+    DoNormalDialog(info);
+    gpWindowManager->dialogReturn = priorReturn;
+}
+
 i32 combatManager::ProcessCombatMsg(message& msg)
 {
     i32 gridIndex;
     i32 mouseX = msg.mouseX;
     i32 mouseY = msg.mouseY;
     message msgTemp;
+
+    if (msg.id == MESSAGE_NONE || msg.id == MESSAGE_MOUSE_MOVE)
+        RefreshHoverMovementRange();
+    else if (msg.id == MESSAGE_KEY_DOWN || msg.id == MESSAGE_KEY_UP) {
+        // Modifier changes do not consume or synthesize any game input.
+        if (msg.codeX == platform::keyControl || msg.codeX == KEYCODE_LEFT_SHIFT
+            || msg.codeX == KEYCODE_RIGHT_SHIFT)
+            RefreshHoverMovementRange();
+        else
+            ClearHoverMovementRange();
+    } else
+        ClearHoverMovementRange();
 
     switch (msg.id) {
     case MESSAGE_WIDGET:
@@ -675,6 +744,13 @@ i32 combatManager::ProcessCombatMsg(message& msg)
                 break;
 
             switch (msg.codeY) {
+            case TCombatWindow::COMBAT_ROLLOVER_ID:
+                if (canShowCombatLog(*this) && combatLogUnderPointer(*mainWindow, msg)) {
+                    showCombatLog(*mainWindow);
+                    ResetMouse();
+                }
+                break;
+
             case TCombatWindow::COMBAT_AUTO_COMBAT_ID:
                 autoCombatOn = !autoCombatOn;
                 if (autoCombatOn)
@@ -890,6 +966,42 @@ i32 combatManager::ProcessCombatMsg(message& msg)
 
     case MESSAGE_KEY_DOWN:
         switch (msg.codeX) {
+        case KEYCODE_L:
+            if (mainWindow && gpWindowManager->IsTopWindow(mainWindow)
+                    && !gbInDialog
+                    && !(msg.qualifier & (MESSAGE_MODIFIER_CONTROL_KEYS | MESSAGE_MODIFIER_ALT
+                        | MESSAGE_MODIFIER_SHIFT_KEYS))
+                    && (!mainWindow->m_chatEdit || !mainWindow->m_chatEdit->focus)
+                    && CanExitBattleScenario()) {
+                // Spell targeting uses its own modal input loop, so this
+                // ordinary battle event path never interrupts targeting.
+                const i32 previousReturn = gpWindowManager->dialogReturn;
+                NormalDialog((*GameText)[GENERAL_TEXT_UNSAVED_GAME_COMMAND_CONFIRM],
+                             NORMAL_DIALOG_YESNO);
+                const bool accepted = gpWindowManager->dialogReturn == DIALOG_RETURN_ACCEPT;
+                gpWindowManager->dialogReturn = previousReturn;
+                if (accepted)
+                    RequestBattleScenarioExit(TMainMenu::LOAD_GAME_ID);
+                ResetMouse();
+            }
+            break;
+
+        case KEYCODE_H:
+            if (!(msg.qualifier & (MESSAGE_MODIFIER_CONTROL_KEYS | MESSAGE_MODIFIER_ALT
+                    | MESSAGE_MODIFIER_SHIFT_KEYS)) && canShowCombatLog(*this)) {
+                showCombatLog(*mainWindow);
+                ResetMouse();
+            }
+            break;
+
+        case KEYCODE_Z:
+            if (!InPlacementPhase && mainWindow
+                && !(msg.qualifier & (MESSAGE_MODIFIER_CONTROL_KEYS | MESSAGE_MODIFIER_ALT
+                    | MESSAGE_MODIFIER_SHIFT_KEYS))
+                && (!mainWindow->m_chatEdit || !mainWindow->m_chatEdit->focus))
+                mainWindow->ToggleQueue();
+            break;
+
         case KEYCODE_F5:
             SetCombatViewArmy(
                 (gConfig.iCombatViewArmy + 1)
@@ -962,6 +1074,7 @@ i32 combatManager::ProcessCombatMsg(message& msg)
 // pass would begin. end_placement starts the first combat round.
 void combatManager::ResetRound()
 {
+    m_turnQueueCurrentKnown = false;
     turn_number++;
     if (InPlacementPhase && is_computer_action()
             && (!any_action_taken || turn_number >= 3)) {
@@ -2111,6 +2224,8 @@ i32 combatManager::ProcessNextAction(message& msg, bool automaticTurn)
             gpMouseManager->SetPointer(CBT_ARROW_POINTER, mouseManager::COMBAT_SET);
         UpdateMouseGrid(INVALID_HEX_INDEX, 1);
         memset(iCurDrawGridShade, 0, sizeof(iCurDrawGridShade));
+        hoverRangeArmy = nullptr;
+        hoverRangeShowing = false;
         if (UpdateGrid(0, 0))
             DrawFrame();
     }

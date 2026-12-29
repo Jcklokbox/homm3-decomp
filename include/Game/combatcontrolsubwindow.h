@@ -13,6 +13,7 @@ class type_func_button;
 class iconWidget;
 class textWidget;
 class army;
+class TCombatQueueWidget;
 
 // The combat controls and the placement bar share seven commands. Only
 // the combat controls add the message log and its scroll buttons.
@@ -28,18 +29,28 @@ public:
     virtual void set_rollover(const char* newText);
     virtual void set_rollover_buttons(i32 start, i32 count);
     virtual void DisableAllButtons();
+    virtual void RefreshQueue(bool, bool, bool) {}
+    virtual bool ScrollQueue(i32) { return false; }
+    virtual const army* QueueArmyAt(i32, i32) const { return nullptr; }
 };
 
 class TCombatControlSubWindow : public type_combat_sub_window {
 public:
     type_func_button* m_logScrollUpButton;
     type_func_button* m_logScrollDownButton;
+    TCombatQueueWidget* m_queueWidget;
+    i32 m_logStart = 0, m_logCount = 0;
+    bool m_queueVisible = false, m_logVisible = true, m_queueDirty = true;
+    void UpdateScrollButtons();
 
     TCombatControlSubWindow(heroWindow* parent);
-    virtual ~TCombatControlSubWindow();
-    virtual void set_rollover(const char* new_text);
-    virtual void set_rollover_buttons(i32 start, i32 count);
-    virtual void DisableAllButtons();
+    ~TCombatControlSubWindow() override;
+    void set_rollover(const char* new_text) override;
+    void set_rollover_buttons(i32 start, i32 count) override;
+    void DisableAllButtons() override;
+    void RefreshQueue(bool wantQueue, bool wantLog, bool update) override;
+    bool ScrollQueue(i32 delta) override;
+    const army* QueueArmyAt(i32 x, i32 y) const override;
 };
 
 class TCombatPlacementSubWindow : public type_combat_sub_window {

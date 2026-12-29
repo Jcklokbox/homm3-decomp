@@ -67,6 +67,7 @@ struct configStruct {
     // Only the in-memory copy needs room for a full registry read.
     // The edit control and registry write still take 21 bytes.
     char cNetName[kNetworkNameReadBytes + 1];
+    i32 bCombatBattleQueue;          // "Battle Queue" (local UI preference)
 };
 
 extern configStruct gConfig;

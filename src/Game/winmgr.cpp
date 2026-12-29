@@ -405,7 +405,9 @@ bool heroWindowManager::IsTopWindow(const heroWindow* window) const
 void heroWindowManager::FitScreen()
 {
     // A click that still waits was meant for the screen as it is.
-    if (!platform::windowMarginWaits() || MapDragOwnsCamera()
+    // Combat owns native-size background and cursor buffers until it closes,
+    // even if no adventure map is currently on the window stack.
+    if (!platform::windowMarginWaits() || MapDragOwnsCamera() || gbInCombat
         || gpInputManager->iHead != gpInputManager->iTail || status != STATUS_ACTIVE || !screenBitmap
         || isWaitingForFadeIn || VideoPlaying())
         return;

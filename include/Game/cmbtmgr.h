@@ -114,6 +114,11 @@ enum ECombatGrid {
     COMBAT_AREA_HEIGHT = 556                  // pixels above the combat controls
 };
 
+struct CombatMovementRange {
+    bool anchors[COMBAT_GRID_CELLS]{};
+    bool fronts[COMBAT_GRID_CELLS]{};
+};
+
 // Each level of Tactics advantage widens the starting area by two columns.
 const i32 TACTICS_COLUMNS_PER_LEVEL = 2;
 
@@ -453,6 +458,11 @@ public:
     // Grid updates compare old and new shading to repaint changed cells.
     u8 iLastDrawGridShade[COMBAT_GRID_CELLS];
     u8 iCurDrawGridShade[COMBAT_GRID_CELLS];
+    // A separate display-only range. Never replaces active move/path flags.
+    u8 iHoverDrawGridShade[COMBAT_GRID_CELLS]{};
+    const army* hoverRangeArmy = nullptr;
+    bool hoverRangeShowing = false;
+    bool hoverRangeWasShowing = false;
     hexcell cell[COMBAT_GRID_CELLS];
     // PlaceAllObstacles uses the base terrain unless special terrain applies.
     i32 combatTerrain;
@@ -614,6 +624,7 @@ private:
     // Waiting stacks act in the second phase, slowest first. They have
     // already started their turn and checked morale.
     bool in_second_phase;
+    bool m_turnQueueCurrentKnown = false;
 
     // Defending hero's skills and mana before applying town bonuses.
     i32 OriginalAttackSkill;
@@ -727,14 +738,14 @@ public:
                                           const CSprite* missile, i32* start_x,
                                           i32* start_y, i32* army_dir,
                                           i32* missile_frame);
-    bool HexIsBlocked(i32 index) const;
+    bool HexIsBlocked(i32 index, i32 controllingSide = -1) const;
     bool is_affected(const army*) const;
     bool IsInMoat(i32 hex, i32* index);
 
 private:
     void LoadIcons();
     void FreeIcons();
-    bool DoorCanBeLowered() const;
+    bool DoorCanBeLowered(i32 controllingSide = -1) const;
 
 private:
     // Walking stacks stop the footstep sound when the moat hits them.
@@ -765,6 +776,8 @@ public:
     void LearnSpellFromEagleEye(i32 side);
     void ResetLimitCreature();
     void SetupGridForArmy(const army* thisArmy);
+    void RefreshHoverMovementRange();
+    void ClearHoverMovementRange();
     i32 UpdateGrid(i32 bPostGridIsClean, i32 bSetupGrid);
     i32 UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid);
     void ComposeBackground();
@@ -1167,6 +1180,8 @@ public:
                      armyGroup* rightArmyGroup, i32 x, i32 y, i32 iSeed,
                      bool is_surrounded);
     bool NextArmy(bool checking_for_bad_morale);
+    std::vector<const army*> BuildTurnQueue() const;
+    bool IsTurnQueueCurrent(const army* stack) const;
     void SetNextArmy(ECombatSide group, i32 index);
 
     static float ComputeDamageModifier(i32 attack, i32 defense);

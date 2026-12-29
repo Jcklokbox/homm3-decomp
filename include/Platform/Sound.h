@@ -32,6 +32,8 @@ SoundDevice PLATFORM_CALL openSoundDevice();
 
 Sample PLATFORM_CALL allocateSample(SoundDevice device);
 void PLATFORM_CALL resetSample(Sample sample);
+// Synchronously decodes/copies the WAVE bytes into mixer-owned storage.
+// The caller need not keep the input buffer alive after this returns.
 void PLATFORM_CALL setSampleFile(Sample sample, const void* wave);
 void PLATFORM_CALL setSampleLoops(Sample sample, i32 count);
 void PLATFORM_CALL setSampleVolume(Sample sample, i32 volume);

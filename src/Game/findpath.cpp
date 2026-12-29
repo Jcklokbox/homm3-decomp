@@ -814,7 +814,7 @@ void searchArray::mark_teleport(const army* current_army, ECombatSide current_gr
 
 // The controlling side decides who can cross the drawbridge.
 // The owning side determines whether the stack can see quicksand.
-void searchArray::set_moat(const army* current_army)
+void searchArray::set_moat(const army* current_army, i32 viewerSide)
 {
     memset(bIsMoatSlowed, 0, COMBAT_GRID_CELLS);
     if (current_army->Is(creatureFlyingArmy)
@@ -839,7 +839,8 @@ void searchArray::set_moat(const army* current_army)
         if (combatCell->attributes & hexcell::IS_QUICKSAND) {
             const combatManager::TObstacle* obstacle =
                 &gpCombatManager->Obstacles[combatCell->obstacleIndex];
-            if (obstacle->IsVisible(current_army->get_owning_side()))
+            if (obstacle->IsVisible(current_army->get_owning_side())
+                && (viewerSide < 0 || obstacle->IsVisible(viewerSide)))
                 bIsMoatSlowed[cell] = true;
         }
     }
@@ -870,20 +871,24 @@ bool searchArray::build_combat_path(const army* current_army,
     return result.size() > 0;
 }
 
-void searchArray::mark_enemy(i32 hex, i32 cost)
+void searchArray::mark_enemy(i32 hex, i32 cost, CombatMovementRange* preview)
 {
-    hexcell* combatCell = &gpCombatManager->cell[hex];
-    pathCell* cell = get_hex(hex);
-    if (combatCell->bValidMove && cell->cost <= cost)
+    // The preview allocates only the actual grid, not the giant map buffer.
+    // Off-grid siege towers are never a legal landing or movement target.
+    if (preview && !combatManager::ValidHex(hex))
         return;
-    combatCell->bValidMove = true;
+    bool& marked = preview ? preview->anchors[hex] : gpCombatManager->cell[hex].bValidMove;
+    pathCell* cell = get_hex(hex);
+    if (marked && cell->cost <= cost)
+        return;
+    marked = true;
     cell->cost = static_cast<u16>(cost);
 }
 
 // Mark both hexes of a wide enemy as attackable. Only the hex
 // under examination counts as reaching the destination.
 bool searchArray::check_enemy_armies(i32 hex, i32 cost,
-                                  i32 current_group, i32 destination)
+                                  i32 current_group, i32 destination, CombatMovementRange* preview)
 {
     if (!combatManager::ValidHex(hex))
         return false;
@@ -893,9 +898,9 @@ bool searchArray::check_enemy_armies(i32 hex, i32 cost,
     if (enemy->get_owning_side() == current_group)
         return false;
 
-    mark_enemy(enemy->gridIndex, cost);
+    mark_enemy(enemy->gridIndex, cost, preview);
     if (enemy->Is(creatureDoubleWide))
-        mark_enemy(enemy->get_second_grid_index(), cost);
+        mark_enemy(enemy->get_second_grid_index(), cost, preview);
     return hex == destination;
 }
 
@@ -915,18 +920,25 @@ static bool shouldAvoidMoat(const army* mover, i32 side)
 bool searchArray::FindCombatPath(const army* current_army,
                                           i32 current_group, i32 destination,
                                           bool in_placement_phase,
-                                          i32 limit, i32 base_speed)
+                                          i32 limit, i32 base_speed,
+                                          CombatMovementRange* preview, i32 viewerSide)
 {
     i32 clearHex;
 
     if (current_army == NULL)
         return false;
 
-    const bool avoidMoat = shouldAvoidMoat(current_army, current_group);
+    // Hover describes legal movement, not the computer player's tactical
+    // preference to avoid moat damage.
+    const bool avoidMoat = !preview && shouldAvoidMoat(current_army, current_group);
 
-    for (clearHex = 0; clearHex < COMBAT_GRID_CELLS; clearHex++) {
-        gpCombatManager->cell[clearHex].bValidMove = false;
-        gpCombatManager->cell[clearHex].front_move = false;
+    if (preview)
+        *preview = {};
+    else {
+        for (clearHex = 0; clearHex < COMBAT_GRID_CELLS; clearHex++) {
+            gpCombatManager->cell[clearHex].bValidMove = false;
+            gpCombatManager->cell[clearHex].front_move = false;
+        }
     }
 
     if (in_placement_phase) {
@@ -942,7 +954,7 @@ bool searchArray::FindCombatPath(const army* current_army,
     i32 start_hex = current_army->gridIndex;
     if (cellData == NULL)
         Init();
-    set_moat(current_army);
+    set_moat(current_army, viewerSide);
 
     i32 best_dist = 800;
     i32 end_hex = combatManager::INVALID_HEX_INDEX;
@@ -1012,7 +1024,7 @@ bool searchArray::FindCombatPath(const army* current_army,
             if (in_moat && base_speed > 0)
                 move_cost = base_speed - pc.cost % base_speed;
 
-            if (!current_army->CanFit(adjacent, 0, NULL)
+            if (!current_army->CanFit(adjacent, 0, NULL, preview ? current_group : -1)
                     || (avoidMoat && in_moat)) {
                 // Only the main hex adds a turn of cost. Either half in
                 // the moat prevents an attack in a one-turn search.
@@ -1028,10 +1040,10 @@ bool searchArray::FindCombatPath(const army* current_army,
                 // over. A fully surrounded enemy is offered as a target, but
                 // there is nowhere to land and the turn is lost.
                 if (enemyCost <= limit && !heldByMoat) {
-                    reachedTarget = check_enemy_armies(adjacent, enemyCost, current_group, destination);
+                    reachedTarget = check_enemy_armies(adjacent, enemyCost, current_group, destination, preview);
                     if (!reachedTarget && current_army->Is(creatureDoubleWide)) {
                         const i32 front = adjacent + current_army->OffsetToFront();
-                        reachedTarget = check_enemy_armies(front, enemyCost, current_group, destination);
+                        reachedTarget = check_enemy_armies(front, enemyCost, current_group, destination, preview);
                     }
                 }
                 if (reachedTarget) {
@@ -1064,6 +1076,44 @@ bool searchArray::FindCombatPath(const army* current_army,
 
     return build_combat_path(current_army, start_hex, end_hex,
                              destination);
+}
+
+CombatMovementRange searchArray::PreviewCombatMovement(const army* mover, i32 viewerSide)
+{
+    CombatMovementRange range;
+    if (!mover || mover->Is(creatureDead) || mover->Is(creatureSiegeWeapon)
+        || mover->IsIncapacitated() || !combatManager::ValidHex(mover->gridIndex)
+        || combatManager::InInvisibleColumn(mover->gridIndex)
+        || (viewerSide != COMBAT_ATTACKER && viewerSide != COMBAT_DEFENDER))
+        return range;
+
+    searchArray scratch;
+    // Combat has exactly one path entry per hex, so no adventure allocation
+    // or dependence on map dimensions is needed for this temporary search.
+    scratch.cellData = new pathCell[COMBAT_GRID_CELLS];
+    scratch.bIsMoatSlowed = new bool[COMBAT_GRID_CELLS];
+    const i32 side = mover->get_controlling_side();
+    const i32 speed = mover->GetSpeed();
+    scratch.FindCombatPath(mover, side, combatManager::INVALID_HEX_INDEX,
+                           false, speed, speed, &range, viewerSide);
+
+    // Ignore enemy attack marks (including the ranged shooting shortcut).
+    // This is the set of legal landing anchors and their actual footprints.
+    range = {};
+    for (i32 i = 0; i < COMBAT_GRID_CELLS; ++i) {
+        const pathCell* p = scratch.get_hex(i);
+        if (!p->visited || p->cost > speed || p->flight_cost != 0)
+            continue;
+        if (i != mover->gridIndex && !mover->CanFit(i, 0, nullptr, side))
+            continue;
+        range.anchors[i] = true;
+        if (mover->Is(creatureDoubleWide)) {
+            const i32 front = i + mover->OffsetToFront();
+            if (combatManager::ValidHex(front) && !combatManager::InInvisibleColumn(front))
+                range.fronts[front] = true;
+        }
+    }
+    return range;
 }
 
 void searchArray::PushCombatPoint(i32 index, ECombatDirection direction, i32 cost,

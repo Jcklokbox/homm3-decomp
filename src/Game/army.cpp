@@ -3569,7 +3569,7 @@ void army::PlayAnimation(i32 sequence, i32 nframes, i32 start_frame)
 // For a wide stack, try the other half of the unit on the opposite
 // side if the usual hex is occupied or blocked. The shifted test
 // accepts the active army, even when called on a different stack.
-i32 army::CanFit(i32 destIndex, i32 bAllowShifting, i32* iNewDestIndex) const
+i32 army::CanFit(i32 destIndex, i32 bAllowShifting, i32* iNewDestIndex, i32 controllingSide) const
 {
     if (iNewDestIndex)
         *iNewDestIndex = destIndex;
@@ -3578,7 +3578,7 @@ i32 army::CanFit(i32 destIndex, i32 bAllowShifting, i32* iNewDestIndex) const
             || combatManager::InInvisibleColumn(destIndex))
         return 0;
     const hexcell* cell = &gpCombatManager->cell[destIndex];
-    if (gpCombatManager->HexIsBlocked(destIndex)
+    if (gpCombatManager->HexIsBlocked(destIndex, controllingSide)
             || (cell->HasArmy()
                 && (cell->armyGroup != group || cell->armyIndex != index)))
         return 0;
@@ -3591,7 +3591,7 @@ i32 army::CanFit(i32 destIndex, i32 bAllowShifting, i32* iNewDestIndex) const
             || combatManager::InInvisibleColumn(otherIndex))
         return 0;
     cell = &gpCombatManager->cell[otherIndex];
-    if (!gpCombatManager->HexIsBlocked(otherIndex)
+    if (!gpCombatManager->HexIsBlocked(otherIndex, controllingSide)
             && (!cell->HasArmy()
                 || (cell->armyGroup == group && cell->armyIndex == index)))
         return 1;
@@ -3603,7 +3603,7 @@ i32 army::CanFit(i32 destIndex, i32 bAllowShifting, i32* iNewDestIndex) const
             || combatManager::InInvisibleColumn(otherIndex))
         return 0;
     cell = &gpCombatManager->cell[otherIndex];
-    if (!gpCombatManager->HexIsBlocked(otherIndex)
+    if (!gpCombatManager->HexIsBlocked(otherIndex, controllingSide)
             && (!cell->HasArmy()
                 || (cell->armyGroup == gpCombatManager->currArmyGroup
                     && cell->armyIndex == gpCombatManager->currArmyIndex))) {

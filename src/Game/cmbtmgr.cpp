@@ -1,4 +1,6 @@
 #include "DC_precompiledheaders.h"
+#include "battlequeue.h"
+#include "battlescenarioexit.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -724,13 +726,16 @@ i32 combatManager::Open(i32 newPriority)
     bCombatShowIt = 0;
     gpSoundManager->StopAllSamples(STOP_MUSIC_TOO);
 
-    SAMPLE2 sample2;
     if (!IsQuickCombat()) {
         char tempText[20];
         sprintf(tempText,
                 "battle%02d.wav",
                 Random(1, 8) - 1);
-        sample2 = LoadPlaySample(tempText);
+        const SAMPLE2 openingCue = LoadPlaySample(tempText);
+        // The port's mixer owns decoded PCM after MemorySample returns.
+        // Release only the resource, not the still-playing sample handle:
+        // the cue can finish while the player already controls the battle.
+        ResourceManager::Dispose(openingCue.resSample);
         gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, true);
     }
 
@@ -746,6 +751,8 @@ i32 combatManager::Open(i32 newPriority)
 
     memset(iLastDrawGridShade, 0, COMBAT_GRID_CELLS);
     memset(iCurDrawGridShade, 0, COMBAT_GRID_CELLS);
+    hoverRangeArmy = nullptr;
+    hoverRangeShowing = hoverRangeWasShowing = false;
 
     bBackgroundDrawn = 0;
     giCycleType = iCombatCycleType;
@@ -764,6 +771,7 @@ i32 combatManager::Open(i32 newPriority)
         InPlacementPhase = false;
 
     turn_number = 0;
+    m_turnQueueCurrentKnown = false;
     currControl = COMBAT_DEFENDER;
     currArmyGroup = COMBAT_DEFENDER;
     currArmyIndex = 0;
@@ -807,13 +815,14 @@ i32 combatManager::Open(i32 newPriority)
         gpMouseManager->SetPointer(CBT_ARROW_POINTER, mouseManager::COMBAT_SET);
         gpMouseManager->ShowPointer(false);
         gpWindowManager->FadeScreen(FADE_FROM_BLACK, DEFAULT_FADE_SPEED, false);
-        WaitEndSample(sample2, 10000);
 
         char tempName[100];
         sprintf(tempName,
                 "combat%02d",
                 SRandom(1, 4));
-        gpSoundManager->StartMP3(tempName);
+        // Keep the opening cue and other playing effects when starting the
+        // combat stream. The mixer plays them on independent voices.
+        gpSoundManager->StartMP3(tempName, MILES_LOOP_FOREVER, false);
     }
 
     glTimers[GLOBAL_COMBAT_CYCLE_TIMER_SLOT] = GameTime::Get();
@@ -1669,36 +1678,59 @@ bool combatManager::check_fear(army* selected)
     return true;
 }
 
-// Extra morale turns, towers and catapults have priority. Waiting
-// reverses speed order. Equal speeds alternate sides when possible.
-bool combatManager::moves_first(
-    const army* incumbent, const army* candidate)
+// Shared deterministic selector state. Keep the retail action path and the
+// read-only UI queue on the same priority and eligibility rules.
+static battlequeue::Unit turnUnit(const army& stack)
 {
-    if (incumbent->Is(creatureMorale) != (candidate->Is(creatureMorale)))
-        return incumbent->Is(creatureMorale);
+    return {stack.group, stack.index, stack.GetSpeed(),
+        stack.Is(creatureMorale), stack.armyType == eCreatureArrowTower,
+        stack.armyType == eCreatureCatapult, stack.armyType == eCreatureAmmoCart,
+        stack.Is(creatureDone), stack.Is(creatureDead), stack.Is(creatureWaiting),
+        stack.was_reset_this_round(), stack.IsIncapacitated(),
+        stack.sMonInfo.speed != 0, stack.Is(creatureSiegeWeapon)};
+}
 
-    if ((incumbent->armyType == eCreatureArrowTower)
-        != (candidate->armyType == eCreatureArrowTower))
-        return incumbent->armyType == eCreatureArrowTower;
+bool combatManager::moves_first(const army* incumbent, const army* candidate)
+{
+    return battlequeue::movesFirst(turnUnit(*incumbent), turnUnit(*candidate),
+                                  in_second_phase, currArmyGroup);
+}
 
-    if ((incumbent->armyType == eCreatureCatapult)
-        != (candidate->armyType == eCreatureCatapult))
-        return incumbent->armyType == eCreatureCatapult;
+std::vector<const army*> combatManager::BuildTurnQueue() const
+{
+    std::vector<const army*> result;
+    if (!m_turnQueueCurrentKnown || InPlacementPhase || bBattleOver || IsQuickCombat() || !bCombatShowIt)
+        return result;
+    std::vector<battlequeue::Unit> units;
+    units.reserve(NUM_SIDES*MAX_COMBAT_ARMIES);
+    for (i32 side = 0; side < NUM_SIDES; ++side)
+        for (i32 index = 0; index < numArmies[side]; ++index) {
+            const army& stack = Armies[side][index];
+            auto entry = turnUnit(stack);
+            // Dead clones can retain a nonzero troop count. Conversely an
+            // empty army slot does not represent a visible creature.
+            entry.dead = entry.dead || stack.numTroops <= 0;
+            units.push_back(entry);
+        }
+    const auto order = battlequeue::forecast(std::move(units), in_second_phase, currArmyGroup, currArmyIndex);
+    result.reserve(order.size());
+    for (const auto& entry : order)
+        result.push_back(&Armies[entry.side][entry.index]);
+    return result;
+}
 
-    if (incumbent->GetSpeed() != candidate->GetSpeed()) {
-        if (in_second_phase)
-            return incumbent->GetSpeed() < candidate->GetSpeed();
-        return incumbent->GetSpeed() > candidate->GetSpeed();
-    }
-    if (incumbent->group != candidate->group)
-        return incumbent->group != currArmyGroup;
-    return incumbent->index < candidate->index;
+bool combatManager::IsTurnQueueCurrent(const army* stack) const
+{
+    return m_turnQueueCurrentKnown && stack && stack->group == currArmyGroup
+        && stack->index == currArmyIndex && !stack->Is(creatureDone)
+        && !stack->Is(creatureWaiting) && !stack->Is(creatureDead);
 }
 
 // Choose a stack from the first phase before releasing those that waited.
 // Fear and bad morale can cost a stack its turn only in the first phase.
 bool combatManager::NextArmy(bool checking_for_bad_morale)
 {
+    m_turnQueueCurrentKnown = false;
     army* best = NULL;
     army* stack;
     i32 group;
@@ -1717,20 +1749,7 @@ bool combatManager::NextArmy(bool checking_for_bad_morale)
             for (group = 0; group < NUM_SIDES; group++) {
                 for (i = 0; i < numArmies[group]; i++) {
                     stack = &Armies[group][i];
-                    if (stack->Is(creatureDone) || stack->Is(creatureDead)
-                        || stack->Is(creatureWaiting))
-                        continue;
-                    if (stack->was_reset_this_round() && stack->IsIncapacitated())
-                        continue;
-                    if (InPlacementPhase && !stack->sMonInfo.speed)
-                        continue;
-                    if (InPlacementPhase
-                        && ((BattleTacticsAdvantage > 0 && group != COMBAT_ATTACKER)
-                            || (BattleTacticsAdvantage < 0 && group != COMBAT_DEFENDER)))
-                        continue;
-                    if (stack->armyType == eCreatureAmmoCart)
-                        continue;
-                    if (InPlacementPhase && stack->Is(creatureSiegeWeapon))
+                    if (!battlequeue::eligible(turnUnit(*stack), InPlacementPhase, BattleTacticsAdvantage))
                         continue;
                     if (best && moves_first(best, stack))
                         continue;
@@ -1773,6 +1792,7 @@ void combatManager::SetNextArmy(ECombatSide group, i32 index)
     currArmyGroup = group;
     currArmyIndex = index;
     currControl = stack->get_controlling_side();
+    m_turnQueueCurrentKnown = !InPlacementPhase;
     if (!InPlacementPhase) {
         if (m_artifactCastPending[currControl]) {
             hero* castingHero = Heroes[currControl];
@@ -2949,8 +2969,16 @@ void combatManager::ShootMissile(i32 startX, i32 startY, i32 destX, i32 destY,
 
 void combatManager::CombatSystemOptions()
 {
-    TCombatOptionsWindow CSPanel;
-    CSPanel.DoModal();
+    i32 command;
+    {
+        TCombatOptionsWindow CSPanel;
+        CSPanel.DoModal();
+        command = gpWindowManager->dialogReturn;
+    }
+    // The native modal and its saved-background resources have already
+    // closed. A confirmed scenario command now abandons the whole session,
+    // never an ordinary battle outcome.
+    RequestBattleScenarioExit(command);
     bBackgroundDrawn = 0;
     UpdateGrid(0, 1);
     DrawFrame();
@@ -3441,9 +3469,9 @@ void combatManager::GetMissileStartingPosition(TCreatureType army_type, i32 x, i
 }
 
 // Only the defender can lower the bridge. Both moat hexes must be clear.
-bool combatManager::DoorCanBeLowered() const
+bool combatManager::DoorCanBeLowered(i32 controllingSide) const
 {
-    if (currControl != COMBAT_DEFENDER)
+    if ((controllingSide < 0 ? currControl : controllingSide) != COMBAT_DEFENDER)
         return false;
     if (cell[COMBAT_HEX_GATE_MOAT].HasArmy()
         || cell[COMBAT_HEX_GATE_MOAT].iBodiesInHex)
@@ -3454,14 +3482,14 @@ bool combatManager::DoorCanBeLowered() const
     return true;
 }
 
-bool combatManager::HexIsBlocked(i32 index) const
+bool combatManager::HexIsBlocked(i32 index, i32 controllingSide) const
 {
     if (fortificationLevel > eFortificationNone
             && (index == DOOR_GRIDINDEX || index == COMBAT_HEX_GATE_MOAT)) {
         // Retail bug: only the state of the gate counts here. A Force Field
         // in front of the gate does not stop the defenders, and stops nobody
         // once the gate is down or destroyed.
-        if (iDoorStatus == DOOR_UP && !DoorCanBeLowered())
+        if (iDoorStatus == DOOR_UP && !DoorCanBeLowered(controllingSide))
             return true;
     } else if (cell[index].attributes & hexcell::IS_BLOCKED)
         return true;

@@ -526,8 +526,8 @@ TSystemOptionsWindow::TSystemOptionsWindow()
 
     m_graphicsButton = NULL;
     if (platform::graphicsSettingsAvailable()) {
-        m_graphicsButton = graphicsButton(graphicsoptions::mainButton, GRAPHICS_ID,
-                                               language::Tr("graphics.menu_button"));
+        const auto rect = graphicsoptions::mainButton;
+        m_graphicsButton = MakeGraphicsSettingsButton(rect.x, rect.y, rect.width, rect.height, GRAPHICS_ID);
         Widgets.push_back(m_graphicsButton);
     }
 
@@ -668,7 +668,12 @@ void TSystemOptionsWindow::ShowLanguage()
     gpWindowManager->UpdateScreen();
 }
 
-void TSystemOptionsWindow::ShowGraphicsOptions()
+textButton* MakeGraphicsSettingsButton(i32 x, i32 y, i32 width, i32 height, i32 id)
+{
+    return graphicsButton({x,y,width,height}, id, language::Tr("graphics.menu_button"));
+}
+
+void ShowGraphicsSettings(heroWindow& parent)
 {
     const i32 widthBefore = platform::graphicsWidthSetting();
     const i32 outerReturn = gpWindowManager->dialogReturn;
@@ -710,7 +715,7 @@ void TSystemOptionsWindow::ShowGraphicsOptions()
         gbInDialog = wasInDialog;
         gpWindowManager->dialogReturn = outerReturn;
     }
-    DrawWindow(true);
+    parent.DrawWindow(true);
 }
 
 TSystemOptionsWindow::~TSystemOptionsWindow()
@@ -818,7 +823,7 @@ i32 TSystemOptionsWindow::WindowHandler(message& msg)
                 exitFlag = true;
 
             else if (msg.codeY == GRAPHICS_ID && m_graphicsButton)
-                ShowGraphicsOptions();
+                ShowGraphicsSettings(*this);
 
             else if (msg.codeY == LANGUAGE_ID
                      || msg.codeY == PREVIOUS_LANGUAGE_ID

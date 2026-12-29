@@ -10,6 +10,10 @@
 #include "creaturetype.h"
 #include "csprite.h"
 #include "findpath.h"
+#include "textntry.h"
+#include "mousemgr.h"
+#include "focus.h"
+#include "Platform/Input.h"
 #include "game.h"
 #include "netmsg.h"
 #include "global.h"
@@ -483,6 +487,61 @@ void combatManager::SetupGridForArmy(const army* thisArmy)
     }
 }
 
+void combatManager::ClearHoverMovementRange()
+{
+    hoverRangeArmy = nullptr;
+    if (!hoverRangeShowing)
+        return;
+    hoverRangeShowing = false;
+    if (bCombatShowIt && !IsQuickCombat() && UpdateGrid(0, 0))
+        DrawFrame();
+}
+
+void combatManager::RefreshHoverMovementRange()
+{
+    const army* hovered = nullptr;
+    if (!IsQuickCombat() && bCombatShowIt && gbForegroundApp && !gbInDialog
+        && !NoFocus::any() && !gbProcessingCombatAction
+        && gbThisNetHasControl && currArmyIndex >= 0 && currArmyIndex < MAX_COMBAT_ARMIES
+        && IsLocalHuman[currControl] && !is_computer_action()
+        && mainWindow && gpWindowManager->IsTopWindow(mainWindow) && !mainWindow->IsAsleep()
+        && (!mainWindow->m_chatEdit || !mainWindow->m_chatEdit->focus)
+        && (platform::isModifierDown(platform::modifierShift)
+            || platform::isModifierDown(platform::modifierControl))) {
+        i32 x, y;
+        gpMouseManager->MouseCoords(x, y);
+        hovered = mainWindow->QueueArmyAt(x, y);
+        if (!hovered && InCombatArea(x, y)) {
+            const i32 hex = GetGridIndex(x, y);
+            if (ValidHex(hex))
+                hovered = cell[hex].get_army();
+        }
+        if (hovered && (hovered->Is(creatureDead) || hovered->Is(creatureSiegeWeapon)))
+            hovered = nullptr;
+    }
+    if (!hovered) {
+        ClearHoverMovementRange();
+        return;
+    }
+    if (hoverRangeShowing && hoverRangeArmy == hovered)
+        return; // the board is unchanged until the next combat action
+
+    const CombatMovementRange range = searchArray::PreviewCombatMovement(hovered, currControl);
+    for (i32 i = 0; i < COMBAT_GRID_CELLS; ++i) {
+        iHoverDrawGridShade[i] = 0;
+        if (range.anchors[i] || range.fronts[i]) {
+            if (!cell[i].HasArmy())
+                iHoverDrawGridShade[i] = 3;
+            else if (cell[i].get_army() == hovered)
+                iHoverDrawGridShade[i] = 1;
+        }
+    }
+    hoverRangeArmy = hovered;
+    hoverRangeShowing = true;
+    if (UpdateGrid(0, 0))
+        DrawFrame();
+}
+
 // Shade the hexes again below the mouse's marks.
 i32 combatManager::UpdateGrid(i32 bPostGridIsClean, i32 bSetupGrid)
 {
@@ -519,6 +578,9 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
 {
     army* currentArmy = get_current_army();
     if (bSetupGrid) {
+        // A new turn or board change invalidates the old preview.
+        hoverRangeArmy = nullptr;
+        hoverRangeShowing = false;
         if (is_computer_action()
                 || !IsLocalHuman[currentArmy->get_controlling_side()])
             memset(iCurDrawGridShade, 0, sizeof(iCurDrawGridShade));
@@ -529,8 +591,13 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
     if (bPostGridIsClean)
         bGridWasShowing = 0;
 
-    if (!gConfig.iCombatGridLevel && !InPlacementPhase
-            && !gConfig.bCombatShowEntireGrid && !DebugShowBlockedHexes)
+    const bool showActiveRange = gConfig.iCombatGridLevel || InPlacementPhase;
+    const bool repaintRange = showActiveRange || hoverRangeShowing || hoverRangeWasShowing;
+    const u8 emptyRange[COMBAT_GRID_CELLS]{};
+    const u8* drawnShade = hoverRangeShowing ? iHoverDrawGridShade
+        : showActiveRange ? iCurDrawGridShade : emptyRange;
+    hoverRangeWasShowing = hoverRangeShowing;
+    if (!repaintRange && !gConfig.bCombatShowEntireGrid && !DebugShowBlockedHexes)
         return 0;
 
     i32 i;
@@ -547,19 +614,19 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
         }
     }
 
-    if (gConfig.iCombatGridLevel || InPlacementPhase) {
+    if (repaintRange) {
         bool newGrid = false;
         bool oldGrid = false;
         bool changed = false;
         for (i = 0; i < COMBAT_GRID_CELLS; i++) {
-            if (iLastDrawGridShade[i] != iCurDrawGridShade[i]) {
+            if (iLastDrawGridShade[i] != drawnShade[i]) {
                 changed = true;
                 break;
             }
         }
 
         for (i = 0; i < COMBAT_GRID_CELLS; i++) {
-            if (iCurDrawGridShade[i]) {
+            if (drawnShade[i]) {
                 newGrid = true;
                 break;
             }
@@ -580,8 +647,8 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
                 SLimitData UpdateLimits =
                     heroWindowManager::NullLimits;
                 for (i = 0; i < COMBAT_GRID_CELLS; i++) {
-                    if (iLastDrawGridShade[i] != iCurDrawGridShade[i]
-                            || iCurDrawGridShade[i]) {
+                    if (iLastDrawGridShade[i] != drawnShade[i]
+                            || drawnShade[i]) {
                         UpdateLimits.Include(cell[i].limits());
                     }
                 }
@@ -599,7 +666,7 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
 
         if (newGrid) {
             for (i = 0; i < COMBAT_GRID_CELLS; i++) {
-                if (iCurDrawGridShade[i]) {
+                if (drawnShade[i]) {
                     SaveScreenPostGrid->Darken(
                         cell[i].hexULX, cell[i].hexULY, COMBAT_HEX_WIDTH + 1, COMBAT_HEX_HEIGHT,
                         CombatCellShaded, 0, 0);
@@ -623,7 +690,7 @@ i32 combatManager::UpdateGridMarks(i32 bPostGridIsClean, i32 bSetupGrid)
         bGridWasShowing = 1;
     }
 
-    memcpy(iLastDrawGridShade, iCurDrawGridShade, sizeof(iLastDrawGridShade));
+    memcpy(iLastDrawGridShade, drawnShade, sizeof(iLastDrawGridShade));
     return update;
 }
 
@@ -1213,6 +1280,7 @@ void combatManager::DrawFrame(bool update,
     DrawScene();
 
     mainWindow->DrawChatText(false);
+    mainWindow->DrawQueue(true);
     if (gConfig.iCombatViewArmy)
         DrawCreatureAndHeroSubwindows();
 

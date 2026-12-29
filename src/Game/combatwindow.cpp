@@ -14,6 +14,8 @@
 #include "kb.h"
 #include "kbwin.h"
 #include "message.h"
+#include "misc.h"
+#include "prefs.h"
 #include "remote.h"
 #include "subwindow.h"
 #include "terrain.h"
@@ -146,6 +148,7 @@ TCombatWindow::TCombatWindow(bool do_placement)
     g_combatWindow = this;
     m_chatWidget = NULL;
     m_chatEdit = NULL;
+    m_controlSubWindow = NULL;
 
     Widgets.reserve(3);
     Widgets.push_back(new border(
@@ -316,6 +319,11 @@ void TCombatWindow::set_rollover(const char* new_text)
 
 void TCombatWindow::handle_widget_hover(widget* current_widget)
 {
+    if (m_queuePriority && current_widget->id != COMBAT_FIELD_ID
+        && current_widget->id != COMBAT_CHAT_TEXT_ID) {
+        m_queuePriority=false;
+        DrawQueue(true);
+    }
     const char* newText = current_widget->get_help_text();
     if (m_recentMessageLines > 0
         && (!newText || current_widget->id == COMBAT_LOG_SCROLL_UP_ID
@@ -360,6 +368,8 @@ void TCombatWindow::show_messages(i32 start)
 void TCombatWindow::scroll_rollover(i32 delta)
 {
     if (!m_controlSubWindow)
+        return;
+    if (m_controlSubWindow->ScrollQueue(delta))
         return;
     i32 start = m_combatMessageStart;
     i32 last = m_combatMessages.size() - g_visibleLogLines;
@@ -406,11 +416,18 @@ void TCombatWindow::combat_message(const char* new_text,
         return;
 
     if (!keep) {
+        // Preserve original damage estimates and urgent contextual hints,
+        // then restore the queue when the pointer leaves that target.
+        const bool changed = m_queuePriority != (priority && new_text && *new_text);
+        m_queuePriority = priority && new_text && *new_text;
         if (m_recentMessageLines > 0
                 && GameTime::ElapsedSince(m_combatMessageTime) < g_messageHoldMs
-                && !priority)
+                && !priority) {
+            if (changed) DrawQueue(true);
             return;
+        }
         set_rollover(new_text);
+        if (changed) DrawQueue(true);
         return;
     }
 
@@ -481,27 +498,67 @@ void TCombatWindow::DrawChatEdit(bool update)
 
 void TCombatWindow::OnChatActivate(bool active)
 {
-    if (!active) {
-        if (m_controlSubWindow) {
-            if (m_controlSubWindow->m_rolloverWidget) {
-                m_controlSubWindow->m_rolloverWidget->show();
-            }
-            m_controlSubWindow->Draw(true,
-                heroWindow::MIN_WIDGET_ID, heroWindow::MAX_WIDGET_ID);
-        }
-    } else {
-        if (m_controlSubWindow && m_controlSubWindow->m_rolloverWidget) {
-            m_controlSubWindow->m_rolloverWidget->hide();
-            // The chat's field is six pixels narrower than the log. Retail
-            // bug: the original leaves the end of the log beside it.
-            m_controlSubWindow->Draw(true,
-                heroWindow::MIN_WIDGET_ID, heroWindow::MAX_WIDGET_ID);
-        }
-    }
+    m_queueChatActive=active;
+    m_queuePriority=false;
+    DrawQueue(false);
+    if (m_controlSubWindow)
+        m_controlSubWindow->Draw(true,heroWindow::MIN_WIDGET_ID,heroWindow::MAX_WIDGET_ID);
+
 }
 
 void TCombatWindow::DrawWindow(bool update, i32 low, i32 high)
 {
+    DrawQueue(false);
     heroWindow::DrawWindow(update, low, high);
     DrawChatEdit(update);
+}
+
+
+bool TCombatWindow::QueueEnabled() const
+{
+    return gConfig.bCombatBattleQueue != 0;
+}
+
+void TCombatWindow::SetQueueEnabled(bool enabled)
+{
+    if (QueueEnabled()!=enabled) {
+        gConfig.bCombatBattleQueue=enabled;
+        WritePrefs();
+    }
+    m_queuePriority=false;
+    // A combat-options modal may still cover the bar; its normal close
+    // redraw will pick up this setting instead of painting over a dialog.
+    DrawQueue(true);
+}
+
+void TCombatWindow::ToggleQueue()
+{
+    SetQueueEnabled(!QueueEnabled());
+}
+
+void TCombatWindow::DrawQueue(bool update)
+{
+    if (!m_controlSubWindow || !m_controlSubWindow->m_rolloverWidget || !gpCombatManager)
+        return;
+    if (update && !gpWindowManager->IsTopWindow(this))
+        return;
+    const bool chat=m_queueChatActive || (m_chatEdit && m_chatEdit->focus);
+    const bool show=QueueEnabled() && !chat && !m_queuePriority && !m_queueTargeting
+        && !gpCombatManager->InPlacementPhase && !gpCombatManager->bBattleOver;
+    m_controlSubWindow->RefreshQueue(show,!chat,update);
+}
+
+void TCombatWindow::SetQueueTargeting(bool active)
+{
+    m_queueTargeting=active;
+    m_queuePriority=false;
+    DrawQueue(true);
+}
+
+const army* TCombatWindow::QueueArmyAt(i32 x,i32 y) const
+{
+    if (!m_controlSubWindow || !QueueEnabled() || m_queueChatActive || m_queueTargeting
+        || !gpWindowManager->IsTopWindow(this))
+        return nullptr;
+    return m_controlSubWindow->QueueArmyAt(x,y);
 }

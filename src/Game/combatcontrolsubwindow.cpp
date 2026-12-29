@@ -1,8 +1,16 @@
 #include "text.h"
+#include <cstdio>
+#include <utility>
 
 #include "combatcontrolsubwindow.h"
 
 #include "border.h"
+#include "battlequeue.h"
+#include "bitmap16.h"
+#include "bitmap816.h"
+#include "palette.h"
+#include "resourcemanager.h"
+#include "wingraph.h"
 #include "button.h"
 #include "cmbtmgr.h"
 #include "combatoptionswindow.h"
@@ -149,6 +157,101 @@ void type_combat_sub_window::DisableAllButtons()
     gpWindowManager->UpdateScreen(X, Y, Width, Height);
 }
 
+// The ribbon uses the normal combat-log background, native 32px creature
+// portraits, game player palette and the same selection color as other
+// creature choice interfaces. It has no independently styled hover state.
+class TCombatQueueWidget : public bitmapBorder {
+    struct Entry {
+        const army* stack;
+        i32 type, count, player;
+        bool current;
+        bool operator==(const Entry& b) const {
+            return stack==b.stack && type==b.type && count==b.count && player==b.player && current==b.current;
+        }
+    };
+    CSprite* portraits;
+    font* countFont;
+    std::vector<Entry> entries;
+    i32 page = 0;
+public:
+    TCombatQueueWidget()
+        : bitmapBorder(battlequeue::logX, battlequeue::logY-COMBAT_AREA_HEIGHT,
+                       battlequeue::logWidth,battlequeue::logHeight,TCombatWindow::COMBAT_QUEUE_ID,
+                       "cRollovr.pcx",widget::BITMAP_BORDER),
+          portraits(ResourceManager::GetSprite("cprsmall.def")),
+          countFont(ResourceManager::GetFont("tiny.fnt"))
+    {
+        status &= ~(WIDGET_ACTIVE | WIDGET_DRAWN);
+    }
+    ~TCombatQueueWidget() override {
+        ResourceManager::Dispose(portraits);
+        ResourceManager::Dispose(countFont);
+    }
+    bool Refresh() {
+        std::vector<Entry> next;
+        for (const army* stack : gpCombatManager->BuildTurnQueue())
+            next.push_back({stack,stack->armyType,stack->numTroops,
+                gpCombatManager->iPlayer[stack->get_controlling_side()],gpCombatManager->IsTurnQueueCurrent(stack)});
+        if (next == entries) return false;
+        if (next.empty() || entries.empty() || next.front().stack != entries.front().stack)
+            page=0;
+        entries=std::move(next);
+        page=battlequeue::pageStart(page,static_cast<i32>(entries.size()));
+        return true;
+    }
+    bool Empty() const { return entries.empty(); }
+    bool Previous() const { return page>0; }
+    bool Next() const { return page+battlequeue::visibleSlots<static_cast<i32>(entries.size()); }
+    bool Scroll(i32 delta) {
+        const i32 next=battlequeue::pageStart(page+delta*battlequeue::visibleSlots,static_cast<i32>(entries.size()));
+        if (next==page) return false;
+        page=next;
+        return true;
+    }
+    const army* ArmyAt(i32 sx,i32 sy) const {
+        const i32 slot=battlequeue::slotAt(sx-parentWindow->x,sy-parentWindow->y);
+        if (!(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
+        const Entry& entry=entries[page+slot];
+        // An army slot may have been killed/reused since the last visual
+        // frame; never reveal a newly summoned stack through a stale icon.
+        return entry.stack->armyType==entry.type && entry.stack->numTroops>0
+            && !entry.stack->Is(creatureDead) ? entry.stack : nullptr;
+    }
+    void Draw() const override {
+        if (!(status&WIDGET_DRAWN)) return;
+        Bitmap16Bit* screen=gpWindowManager->screenBitmap;
+        const i32 dx=parentWindow->x+x,dy=parentWindow->y+y;
+        // Exactly the same opaque background copy as bitmapBackedTextWidget.
+        borderBitmap->Draw(0,0,std::min<i32>(borderBitmap->GetWidth(),width),
+            std::min<i32>(borderBitmap->GetHeight(),height),screen,dx,dy,false);
+        for (i32 i=0; i<battlequeue::visibleSlots && page+i<static_cast<i32>(entries.size()); ++i) {
+            const Entry& e=entries[page+i];
+            const i32 px=dx+i*battlequeue::cellWidth;
+            const i32 frame=e.type+CREATURE_PORTRAIT_FIRST_FRAME;
+            const i32 size=battlequeue::iconSize;
+            const i32 countH=std::min(size/2,countFont->fs.height+1);
+            if (frame>=0 && frame<portraits->GetNumFrames()) {
+                const i32 w=std::min(size,portraits->GetWidth()),h=std::min(size,portraits->GetHeight());
+                portraits->DrawInterface(frame,0,0,w,h,screen,px,dy,false);
+            } else {
+                countFont->DrawBoundedString(e.stack->GetName(),screen,px+1,dy+1,size-2,size-countH-2,
+                    font::PRIMARY,font::CENTER_JUSTIFIED);
+            }
+            const u16 color=e.player>=0 && e.player<kNumPlayers
+                ? gPlayerPalette->Palette[e.player*32+16] : gGamePalette->Palette[0];
+            screen->FillRect(px+1,dy+size-countH,size-2,countH-1,color);
+            char number[16];
+            std::snprintf(number,sizeof(number),"%d",e.count);
+            if (countFont->LongestLineWidth(number)<=size-2)
+                countFont->DrawBoundedString(number,screen,px+1,dy+size-countH,size-2,countH-1,
+                    font::WHITE,font::CENTER_JUSTIFIED
+                    | (countFont->fs.height<=countH-1 ? font::VERT_CENTER_JUSTIFIED : 0));
+            if (e.current)
+                screen->FrameRect(px,dy,size,size,gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
+        }
+    }
+};
+
 // Keep even null entries in Widgets, but register only live widgets.
 // The placement bar skips null entries in both lists.
 TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
@@ -164,6 +267,8 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].Rollover,
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].RightClick, true);
     new_widgets.push_back(m_rolloverWidget);
+    m_queueWidget = new TCombatQueueWidget();
+    new_widgets.push_back(m_queueWidget);
 
     m_logScrollUpButton = new type_func_button(624, 5, 18, 17,
         TCombatWindow::COMBAT_LOG_SCROLL_UP_ID,
@@ -202,15 +307,74 @@ TCombatControlSubWindow::~TCombatControlSubWindow()
 {
 }
 
-void TCombatControlSubWindow::set_rollover_buttons(i32, i32)
+void TCombatControlSubWindow::UpdateScrollButtons()
 {
+    const bool up = m_queueVisible ? m_queueWidget->Previous() : m_logVisible && m_logStart>0;
+    const bool down = m_queueVisible ? m_queueWidget->Next() : m_logVisible && m_logStart+2<m_logCount;
+    auto mark = [&](type_func_button* arrow,bool enable) {
+        const bool was=(arrow->status & widget::WIDGET_DIMMED)==0;
+        if (enable) arrow->status &= ~widget::WIDGET_DIMMED;
+        else arrow->status |= widget::WIDGET_DIMMED;
+        m_queueDirty |= was!=enable;
+    };
+    mark(m_logScrollUpButton,up);
+    mark(m_logScrollDownButton,down);
+}
+
+void TCombatControlSubWindow::set_rollover_buttons(i32 start, i32 count)
+{
+    m_logStart=start;
+    m_logCount=count;
+    UpdateScrollButtons();
 }
 
 void TCombatControlSubWindow::set_rollover(const char* new_text)
 {
     m_rolloverWidget->SetText(new_text);
-    m_rolloverWidget->send_message(widget::WIDGET_DRAW, 0);
-    m_rolloverWidget->force_update();
+    if (m_logVisible) {
+        m_rolloverWidget->send_message(widget::WIDGET_DRAW, 0);
+        m_rolloverWidget->force_update();
+    }
+}
+
+void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool update)
+{
+    if (wantQueue && m_queueWidget->Refresh()) m_queueDirty=true;
+    const bool queueVisible=wantQueue && !m_queueWidget->Empty();
+    const bool logVisible=wantLog && !queueVisible;
+    if (queueVisible!=m_queueVisible || logVisible!=m_logVisible) m_queueDirty=true;
+    m_queueVisible=queueVisible;
+    m_logVisible=logVisible;
+    if (queueVisible) m_queueWidget->status |= widget::WIDGET_DRAWN;
+    else m_queueWidget->status &= ~widget::WIDGET_DRAWN;
+    if (logVisible) m_rolloverWidget->status |= widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE;
+    else m_rolloverWidget->status &= ~(widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE);
+    UpdateScrollButtons();
+    if (!m_queueDirty || !update) return;
+    // The original chat edit owns this area while typing. Never paint
+    // queue or log pixels over it.
+    if (m_queueVisible) m_queueWidget->Draw();
+    else if (m_logVisible) m_rolloverWidget->Draw();
+    m_logScrollUpButton->Draw();
+    m_logScrollDownButton->Draw();
+    gpWindowManager->UpdateScreen(battlequeue::logX+ParentWindow->x,
+        COMBAT_AREA_HEIGHT+ParentWindow->y, 642-battlequeue::logX, SCREEN_HEIGHT-COMBAT_AREA_HEIGHT);
+    m_queueDirty=false;
+}
+
+bool TCombatControlSubWindow::ScrollQueue(i32 delta)
+{
+    if (!m_queueVisible) return false;
+    if (m_queueWidget->Scroll(delta)) {
+        m_queueDirty=true;
+        RefreshQueue(true,true,true);
+    }
+    return true;
+}
+
+const army* TCombatControlSubWindow::QueueArmyAt(i32 x,i32 y) const
+{
+    return m_queueVisible ? m_queueWidget->ArmyAt(x,y) : nullptr;
 }
 
 void TCombatControlSubWindow::DisableAllButtons()

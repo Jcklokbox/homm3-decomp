@@ -55,10 +55,12 @@ public:
         VIEW_HEX_ID = 235,
         MOVEMENT_SHADOW_ID = 236,
         SHADOW_CURSOR_ID = 237,
-        ANIMATE_SPELLBOOK_ID = 238
+        ANIMATE_SPELLBOOK_ID = 238,
+        GRAPHICS_ID = 239,
+        QUEUE_ID = 240
     };
 
-    enum { NWIDGETS = 46 };
+    enum { NWIDGETS = 53 };
 
     // gConfig.iCombatViewArmy selects the panel shown over a stack.
     enum ECreatureInfoLevel {

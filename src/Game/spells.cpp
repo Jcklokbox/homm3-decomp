@@ -193,6 +193,14 @@ void combatManager::InitiateSpell(SpellID spellToCast, TSpellCasterType creature
     if (spellToCast == eSpellNone)
         return;
 
+    // The original status bar is needed while a spell asks for a target.
+    // Restore the player's queue preference on every exit, including cancel.
+    struct QueueTargetingScope {
+        TCombatWindow* window;
+        explicit QueueTargetingScope(TCombatWindow* w) : window(w) { if (window) window->SetQueueTargeting(true); }
+        ~QueueTargetingScope() { if (window && gpCombatManager && gpCombatManager->mainWindow==window) window->SetQueueTargeting(false); }
+    } queueTargeting(mainWindow);
+
     giNextAction = COMBAT_ACTION_NONE;
     giNextActionExtra = -1;
     giNextActionGridIndex = INVALID_HEX_INDEX;

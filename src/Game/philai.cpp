@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <math.h>
 #include <string.h>
 
@@ -782,7 +783,15 @@ static void MoveHero(hero* current_hero, i32* danger_zones,
 
         mark_shipyards(player);
         gpSearchArray->set_danger_zones(danger_zones);
-        move_hero(current_hero, is_last_hero, explore_mode);
+        try {
+            move_hero(current_hero, is_last_hero, explore_mode);
+        } catch (...) {
+            // A human defender may abandon an offline battle. The active
+            // AI search must not retain the soon-to-be-freed danger map.
+            gpSearchArray->set_danger_zones(NULL);
+            clear_shipyards(player);
+            throw;
+        }
         gpSearchArray->set_danger_zones(NULL);
         clear_shipyards(player);
     }
@@ -1323,15 +1332,14 @@ void philAI::DoAI(i32 whichPlayer)
         if (!giLimitPlayer || whichPlayer == giLimitPlayer) {
             i32 levelSize = MAP_WIDTH * MAP_HEIGHT;
             i32 mapSize = levelSize * gpGame->GetNumMapLevels();
-            i32* dangerZones = new i32[mapSize];
+            std::unique_ptr<i32[]> dangerZones(new i32[mapSize]);
             AI_player[whichPlayer].start_turn();
             GetTurnAIVars(whichPlayer);
             ShowStatus();
             IncrementHourGlass();
-            move_all_heroes(whichPlayer, dangerZones);
+            move_all_heroes(whichPlayer, dangerZones.get());
             AI_player[whichPlayer].end_turn();
-            move_all_heroes(whichPlayer, dangerZones);
-            delete [] dangerZones;
+            move_all_heroes(whichPlayer, dangerZones.get());
         }
     }
     gpGame->CheckHeroConsistency();

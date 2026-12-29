@@ -14,6 +14,7 @@ class textEntryWidget;
 class type_combat_sub_window;
 struct message;
 class Bitmap16Bit;
+class army;
 
 // The combat window owns the chat controls, a two-line battle log and
 // separate information panels for the two sides.
@@ -35,6 +36,7 @@ public:
         COMBAT_CAST_SPELL_ID = 0x7d8,
         COMBAT_WAIT_ID = 0x7d9,
         COMBAT_DEFEND_ID = 0x7da,
+        COMBAT_QUEUE_ID = 0x7db,
         COMBAT_PLACEMENT_NEXT_ID = 0x8fc,
         COMBAT_END_PLACEMENT_ID = 0x7802
     };
@@ -70,6 +72,9 @@ public:
     bool ProcessRightSelect(const message& msg);
     void set_rollover(const char* new_text);
 private:
+    bool m_queueChatActive = false;
+    bool m_queuePriority = false;
+    bool m_queueTargeting = false;
     void show_messages(i32 start);
 public:
     void scroll_rollover(i32 delta);
@@ -82,6 +87,12 @@ public:
     void DrawChatText(bool update);
     void DrawChatEdit(bool update);
     void OnChatActivate(bool active);
+    bool QueueEnabled() const;
+    void SetQueueEnabled(bool enabled);
+    void ToggleQueue();
+    void DrawQueue(bool update);
+    void SetQueueTargeting(bool active);
+    const army* QueueArmyAt(i32 screenX, i32 screenY) const;
 };
 
 #endif

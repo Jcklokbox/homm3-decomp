@@ -111,6 +111,8 @@ extern i32 MAP_HEIGHT;
 
 // Adventure searches distinguish stopping tiles from tiles in transit.
 // Combat reuses the start of cellData, one entry per hex.
+struct CombatMovementRange;
+
 class searchArray {
 public:
     enum { PATH_PLANES_PER_LEVEL = 2 };
@@ -186,7 +188,11 @@ public:
     // FindCombatPath and SeedCombatPosition also accept COMBAT_PATH_ANY_SIDE.
     bool FindCombatPath(const army* current_army, i32 current_group,
                         i32 destination, bool in_placement_phase,
-                        i32 limit, i32 base_speed = -1);
+                        i32 limit, i32 base_speed = -1,
+                        CombatMovementRange* preview = nullptr, i32 viewerSide = -1);
+    // A hover-only search: private scratch routes, no changes to the active
+    // search, live move flags, unit, or combat controller.
+    static CombatMovementRange PreviewCombatMovement(const army* mover, i32 viewerSide);
     void mark_teleport(const army* current_army, ECombatSide current_group);
     void SeedCombatPosition(const army* thisArmy, i32 current_group,
                             i32 limit, bool in_placement_phase,
@@ -201,7 +207,7 @@ private:
     bool build_combat_path(const army* current_army, i32 start_hex,
                            i32 end_hex, i32 destination);
     bool check_enemy_armies(i32 hex, i32 cost, i32 current_group,
-                            i32 destination);
+                            i32 destination, CombatMovementRange* preview);
     void check_town_portal(const hero* current_hero,
                            const pathCell& start_cell, i32 maxMobility);
     void Clear(i32 fly_level, i32 start_z, i32 stop_z);
@@ -222,13 +228,13 @@ private:
     bool enter_trigger(const hero* current_hero, pathCell& cell,
                        i32 limit, type_search_type search_type);
     void Init();
-    void mark_enemy(i32 hex, i32 cost);
+    void mark_enemy(i32 hex, i32 cost, CombatMovementRange* preview = nullptr);
     void PushCombatPoint(i32 index, ECombatDirection direction, i32 cost,
                          i32 flight_cost, i32 limit);
     void PushPoint(const pathCell& old_cell, pathCell& point, EMapDirection direction,
                    i32 move_cost, i32 limit, i32 barrier_value,
                    type_point monster, i32 isTrigger);
-    void set_moat(const army* current_army);
+    void set_moat(const army* current_army, i32 viewerSide = -1);
     void TestPossibleDirections(const hero* current_hero, pathCell& source,
                                 i32 turn_mobility, i32 maxMobility,
                                 bool adjacent_monster,

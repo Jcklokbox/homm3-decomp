@@ -13,6 +13,7 @@
 #include "artifact.h"
 #include "binkmanager.h"
 #include "bitmap16.h"
+#include "battlescenarioexit.h"
 #include "border.h"
 #include "button.h"
 #include "campaign.h"
@@ -673,6 +674,42 @@ static bool DoCampaignWindow(bool newGame, i32 campaignSet)
 // The menu can start, load or restart a game. Only restart preserves
 // the players and restores their choices after resetting the game.
 // A previously scored campaign map goes directly to the ending sequence.
+// Match the existing single-player adventure Load/Restart guard. Never
+// initiate a scenario transition from network, quick battle, replay, or
+// an action animation. The menu is usable only on stable local input.
+static battleexit::Context battleExitContext()
+{
+    const bool battle = gbInCombat && gpCombatManager
+        && gpCombatManager->status == baseManager::STATUS_ACTIVE;
+    return {battle, gpGame && !gpGame->IsMultiplayer() && !gbRemoteOn,
+        battle && !gpCombatManager->IsQuickCombat() && !gbGoSolo,
+        battle && gpCombatManager->gbThisNetHasControl && !gpCombatManager->is_computer_action(),
+        battle && !gbProcessingCombatAction && gpCombatManager->giNextAction == COMBAT_ACTION_NONE,
+        gbInReplay};
+}
+
+bool CanExitBattleScenario()
+{
+    return battleexit::allowed(battleExitContext());
+}
+
+void RequestBattleScenarioExit(i32 mainMenuCommand)
+{
+    switch (mainMenuCommand) {
+    case TMainMenu::LOAD_GAME_ID:
+        battleexit::raise(battleexit::Action::Load, battleExitContext());
+        break;
+    case TMainMenu::RESTART_ID:
+        battleexit::raise(battleexit::Action::Restart, battleExitContext());
+        break;
+    case TMainMenu::MAIN_MENU_ID:
+        battleexit::raise(battleexit::Action::MainMenu, battleExitContext());
+        break;
+    default:
+        break;
+    }
+}
+
 i32 oldmain()
 {
     i32 command = NO_GAME_COMMAND;
@@ -942,19 +979,47 @@ i32 oldmain()
                                    NET_MESSAGE_RECIPIENT_ALL, false, true);
             }
 
-            if (command == TMainMenu::NEW_GAME_ID
-                || command == TMainMenu::RESTART_ID
-                || bForceCheckTimeEvent) {
-                bForceCheckTimeEvent = 0;
-                launch_sample(
-                    "newday.wav",
-                    CALENDAR_SAMPLE_TIMEOUT_MS);
-                gpGame->CheckForTimeEvent();
-                gpGame->CheckForTownEvent();
-            }
+            // An explicit in-battle Load / Restart / Main Menu unwinds
+            // through CallManager (which closes combat) and all adventure
+            // event frames, arriving here before any win/loss processing.
+            // Reuse the normal adventure-session teardown and main menu.
+            battleexit::runScenario([&] {
+                if (command == TMainMenu::NEW_GAME_ID
+                    || command == TMainMenu::RESTART_ID
+                    || bForceCheckTimeEvent) {
+                    bForceCheckTimeEvent = 0;
+                    launch_sample(
+                        "newday.wav",
+                        CALENDAR_SAMPLE_TIMEOUT_MS);
+                    gpGame->CheckForTimeEvent();
+                    gpGame->CheckForTownEvent();
+                }
 
-            g_turnDuration.Start();
-            gpExec->MainLoop();
+                g_turnDuration.Start();
+                gpExec->MainLoop();
+            }, [&](battleexit::Action action) {
+                switch (action) {
+                case battleexit::Action::Load: gGameCommand = TMainMenu::LOAD_GAME_ID; break;
+                case battleexit::Action::Restart: gGameCommand = TMainMenu::RESTART_ID; break;
+                case battleexit::Action::MainMenu: gGameCommand = TMainMenu::MAIN_MENU_ID; break;
+                }
+                gbGameOver = 0;
+                giEndSequence = 0;
+                gbShowHighScore = 0;
+                bForceCheckTimeEvent = 0;
+                g_turnDuration.Clear();
+                bEnteringTown = 0;
+                giShowComputerRoute = 0;
+                bSpecialHideCursor = 0;
+                ColorCyclingEnabled = true;
+                gbInDialog = 0;
+                gpSearchArray->set_danger_zones(NULL);
+                gpInputManager->Flush();
+                KBChangeMenu(gDefaultMenu);
+                gpMouseManager->bNoChangePointer = 0;
+                gpMouseManager->SetPointer(mouseManager::DEFAULT_ARROW_POINTER, mouseManager::DEFAULT_SET);
+                gpMouseManager->ShowPointer(true);
+            });
             gpSoundManager->m_playSounds = 1;
             gbGoSolo = false;
             gpSoundManager->StopAllSamples(STOP_MUSIC_TOO);

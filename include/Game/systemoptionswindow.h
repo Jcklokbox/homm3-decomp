@@ -11,6 +11,11 @@
 class textButton;
 class textWidget;
 
+// Shared native button and transactional graphics settings dialog for adventure
+// and combat; the parent retains its saved background and modal return state.
+textButton* MakeGraphicsSettingsButton(i32 x, i32 y, i32 width, i32 height, i32 id);
+void ShowGraphicsSettings(heroWindow& parent);
+
 // Buttons return the same game commands as the keyboard shortcuts.
 // DoModal tells the other players when Quick Combat changes.
 class TSystemOptionsWindow : public CAdvPopup {
@@ -35,7 +40,6 @@ private:
                       const char* fontName, font::TColor color,
                       u32 justify);
     void ShowLanguage();
-    void ShowGraphicsOptions();
 
     std::vector<std::pair<textWidget*, i32> > m_labels;
     textButton* m_languageButton;

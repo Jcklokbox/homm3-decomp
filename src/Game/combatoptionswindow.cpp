@@ -1,8 +1,15 @@
 #include "combatoptionswindow.h"
 
 #include "border.h"
+#include "battlescenarioexit.h"
+#include "mainmenu.h"
 #include "button.h"
 #include "cmbtmgr.h"
+#include "combatoptionslayout.h"
+#include "combatwindow.h"
+#include "systemoptionswindow.h"
+#include "language.h"
+#include "Platform/Window.h"
 #include "iconwdgt.h"
 #include "kb.h"
 #include "misc.h"
@@ -20,18 +27,55 @@
 static TCombatOptionsWindow* g_combatOptionsScreen;
 
 TCombatOptionsWindow::TCombatOptionsWindow()
-    : heroWindow(159, 84, 481, 431,
+    : heroWindow(combatoptionslayout::x, combatoptionslayout::y,
+                 combatoptionslayout::width, combatoptionslayout::height,
                  SAVEBACK | DROP_SHADOW),
       bPrefsChanged(false)
 {
     g_combatOptionsScreen = this;
     Widgets.reserve(NWIDGETS);
 
-    bitmapBorder* backgroundBorder = new bitmapBorder(
-        0, 0, 481, 431, BACKGROUND_ID, "comopbck.pcx", widget::BITMAP_BORDER);
-    backgroundBorder->SetPlayerPaletteColors(
-        gpCombatManager->iPlayer[gpCombatManager->currControl]);
+    // Retain the original content and fit only its native bottom band.
+    namespace layout = combatoptionslayout;
+    const auto top = layout::backgroundTop;
+    auto* backgroundBorder = new bitmapBorder(
+        top.x, top.y, top.width, top.height, BACKGROUND_ID, "comopbck.pcx", widget::BITMAP_BORDER);
+    const i32 color = gpCombatManager->iPlayer[gpCombatManager->currControl];
+    backgroundBorder->SetPlayerPaletteColors(color);
     Widgets.push_back(backgroundBorder);
+
+    const auto bottom = layout::backgroundBottom;
+    const auto source = layout::backgroundBottomSource;
+    auto* extendedBorder = new bitmapBorder(bottom.x, bottom.y, bottom.width, bottom.height,
+        NO_WIDGET_ID, "comopbck.pcx", widget::BITMAP_BORDER);
+    extendedBorder->SetFittedSource(source.x, source.y, source.width, source.height, 0, 8);
+    extendedBorder->SetPlayerPaletteColors(color);
+    Widgets.push_back(extendedBorder);
+
+    const auto queue = layout::queueCheck;
+    Widgets.push_back(new iconWidget(queue.x, queue.y, queue.width, queue.height,
+        QUEUE_ID, "sysopchk.def", gpCombatManager->mainWindow && gpCombatManager->mainWindow->QueueEnabled()));
+    const auto label = layout::queueLabel;
+    Widgets.push_back(new textWidget(label.x, label.y, label.width, label.height,
+        language::Tr("combat.queue"), "smalfont.fnt", font::PRIMARY, NO_WIDGET_ID,
+        font::VERT_CENTER_JUSTIFIED));
+    if (platform::graphicsSettingsAvailable()) {
+        const auto graphics = layout::graphics;
+        Widgets.push_back(MakeGraphicsSettingsButton(graphics.x, graphics.y,
+            graphics.width, graphics.height, GRAPHICS_ID));
+    }
+
+    // Same native DEF controls and hotkeys as Adventure System Options.
+    // Disabled for network, replay, or other unsafe combat contexts.
+    const auto addAction = [&](i32 index, i32 id, const char* image, i32 hotkey) {
+        const auto rect = layout::action(index);
+        auto* action = new button(rect.x, rect.y, rect.width, rect.height,
+            id, image, 1, 0, false, hotkey);
+        Widgets.push_back(action);
+    };
+    addAction(0, TMainMenu::LOAD_GAME_ID, "soload.def", KEYCODE_L);
+    addAction(1, TMainMenu::RESTART_ID, "sorstrt.def", KEYCODE_R);
+    addAction(2, TMainMenu::MAIN_MENU_ID, "somain.def", KEYCODE_M);
 
     // As in System Options, the pressed frame comes first in both images.
     Widgets.push_back(new button(
@@ -164,6 +208,9 @@ TCombatOptionsWindow::TCombatOptionsWindow()
             MemError();
     }
 
+    for (i32 id : {TMainMenu::LOAD_GAME_ID, TMainMenu::RESTART_ID, TMainMenu::MAIN_MENU_ID})
+        GetWidget(id)->enable(CanExitBattleScenario());
+
     // The volume sliders send status messages directly, as in System Options.
     for (i = MUSIC_VOLUME_0_ID; i <= MUSIC_VOLUME_9_ID; ++i)
         GetWidget(i)->send_message(
@@ -275,17 +322,31 @@ i32 TCombatOptionsWindow::CombatOptionsWindowHandler(message& msg)
     if (msg.qualifier & MESSAGE_MODIFIER_RIGHT) {
         if (msg.codeX == widget::WIDGET_SELECT
                 || msg.codeX == widget::WIDGET_RIGHT_SELECT) {
-            i32 helpID = g_combatOptionsScreen->convertID2HelpID(msg.codeY);
-            if (helpID >= 0)
-                NormalDialog(gCombatOptionsHelp[helpID].RightClick, NORMAL_DIALOG_POPUP);
+            // The additional native command buttons use the stock System
+            // Options help entries, independent of the Combat Options table.
+            i32 systemHelp = -1;
+            switch (msg.codeY) {
+            case TMainMenu::MAIN_MENU_ID: systemHelp = 0; break;
+            case TMainMenu::LOAD_GAME_ID: systemHelp = 1; break;
+            case TMainMenu::RESTART_ID: systemHelp = 3; break;
+            default: break;
+            }
+            if (systemHelp >= 0) {
+                NormalDialog(gSystemOptionsHelp[systemHelp].RightClick, NORMAL_DIALOG_POPUP);
+            } else {
+                i32 helpID = g_combatOptionsScreen->convertID2HelpID(msg.codeY);
+                if (helpID >= 0)
+                    NormalDialog(gCombatOptionsHelp[helpID].RightClick, NORMAL_DIALOG_POPUP);
+            }
         }
     } else if (msg.id == MESSAGE_KEY_DOWN) {
     } else if (msg.id == MESSAGE_WIDGET) {
         switch (msg.codeX) {
         case widget::WIDGET_SELECT: {
             i32 id = g_combatOptionsScreen->findWidget(msg.mouseX, msg.mouseY);
-            if (id >= TCombatOptionsWindow::AUTO_CREATURES_ID
-                    && id <= TCombatOptionsWindow::ANIMATE_SPELLBOOK_ID
+            if (((id >= TCombatOptionsWindow::AUTO_CREATURES_ID
+                    && id <= TCombatOptionsWindow::ANIMATE_SPELLBOOK_ID)
+                    || id == TCombatOptionsWindow::QUEUE_ID)
                     && button::click_sample) {
                 button::click_sample->memSample.memVolume = BUTTON_CLICK_VOLUME;
                 button::click_sample->memSample.memLooping = MILES_PLAY_ONCE;
@@ -297,11 +358,52 @@ i32 TCombatOptionsWindow::CombatOptionsWindowHandler(message& msg)
         case widget::WIDGET_DESELECT: {
             if (msg.codeY == DIALOG_RETURN_OK) {
                 exitFlag = true;
+            } else if (msg.codeY == TMainMenu::LOAD_GAME_ID
+                    || msg.codeY == TMainMenu::RESTART_ID
+                    || msg.codeY == TMainMenu::MAIN_MENU_ID) {
+                if (CanExitBattleScenario()) {
+                    const i32 previousReturn = gpWindowManager->dialogReturn;
+                    const auto previousInDialog = gbInDialog;
+                    const i32 command = msg.codeY;
+                    NormalDialog((*GameText)[command == TMainMenu::RESTART_ID
+                        ? GENERAL_TEXT_RESTART_GAME_PROMPT
+                        : GENERAL_TEXT_UNSAVED_GAME_COMMAND_CONFIRM], NORMAL_DIALOG_YESNO);
+                    exitFlag = gpWindowManager->dialogReturn == DIALOG_RETURN_ACCEPT
+                        && CanExitBattleScenario();
+                    gpWindowManager->dialogReturn = previousReturn;
+                    gbInDialog = previousInDialog;
+                    msg.codeY = command;
+                    if (!exitFlag)
+                        g_combatOptionsScreen->DrawWindow(true);
+                }
             } else {
                 bool prefsChanged = false;
                 switch (msg.codeY) {
+                case TCombatOptionsWindow::GRAPHICS_ID:
+                    if (platform::graphicsSettingsAvailable())
+                        ShowGraphicsSettings(*g_combatOptionsScreen);
+                    break;
+
+                case TCombatOptionsWindow::QUEUE_ID: {
+                    TCombatWindow* combat = gpCombatManager->mainWindow;
+                    if (combat) {
+                        combat->SetQueueEnabled(!combat->QueueEnabled());
+                        g_combatOptionsScreen->GetWidget(TCombatOptionsWindow::QUEUE_ID)
+                            ->send_message(widget::WIDGET_SET_ICON_FRAME, combat->QueueEnabled());
+                        prefsChanged = true;
+                        g_combatOptionsScreen->bPrefsChanged = true;
+                    }
+                    break;
+                }
+
                 case TCombatOptionsWindow::DEFAULT_ID: {
+                    // Apply the same queue setting as the Z hotkey, without
+                    // touching unrelated platform graphics preferences.
+                    if (gpCombatManager->mainWindow)
+                        gpCombatManager->mainWindow->SetQueueEnabled(true);
                     SetDefaultCombatOptions();
+                    g_combatOptionsScreen->GetWidget(TCombatOptionsWindow::QUEUE_ID)
+                        ->send_message(widget::WIDGET_SET_ICON_FRAME, gConfig.bCombatBattleQueue);
                     g_combatOptionsScreen->HighlightCombatSpeed();
                     g_combatOptionsScreen->HighlightGrid();
                     g_combatOptionsScreen->HighlightMovementShadow();
