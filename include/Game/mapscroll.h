@@ -33,14 +33,11 @@ bool ScrollMapAtEdge(const tilePoint& direction, i32 squares);
 // A key was pressed or repeats: one step more.
 void ScrollMapByKey(const tilePoint& direction, i32 squares);
 
-// Route a physical right-button gesture before window widgets can open their
-// blocking quick-view popup. Returns true if this event is consumed.
+// Route a left-button gesture before window widgets can select a map tile.
+// Returns true if this event is consumed.
 bool RouteMapDrag(message& msg);
 bool MapDragOwnsCamera();
 void CancelMapDrag();
-// Only a delayed map RMB press arms this quick-view handoff.
-bool MapDragQuickViewEvent(const message& msg);
-void FinishMapDragQuickView();
 
 // Moves the map that is shown on. For every loop that takes messages. While
 // held is true a hand scrolls, and the map neither moves by itself nor

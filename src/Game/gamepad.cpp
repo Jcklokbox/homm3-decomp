@@ -525,7 +525,7 @@ void CarryOutScroll()
     g_asked = GameTime::Get();
     heroWindow* top = topWindow();
     if (MapDragOwnsCamera()) {
-        // A right-button hand owns the camera, not a simultaneous stick or
+        // A left-button hand owns the camera, not a simultaneous stick or
         // touch report. Do not defer that report until the drag releases.
         g_scroll = Scroll();
         g_zoom = Scroll();

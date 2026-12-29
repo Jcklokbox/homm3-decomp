@@ -176,11 +176,11 @@ std::string moveMouse(float x, float y)
     return pump();
 }
 
-std::string rightMouse(float x,float y,bool down)
+std::string mouseButton(float x,float y,bool down,u8 button=SDL_BUTTON_RIGHT)
 {
     SDL_Event event={};
     event.type=down?SDL_EVENT_MOUSE_BUTTON_DOWN:SDL_EVENT_MOUSE_BUTTON_UP;
-    event.button.button=SDL_BUTTON_RIGHT;
+    event.button.button=button;
     event.button.down=down;
     event.button.x=x;
     event.button.y=y;
@@ -477,18 +477,20 @@ i32 main(i32 argc, char** argv)
                "w400,300,-2 ", "a flipped wheel reverses its steps");
         expect(wheelMouse(400, 300, 1, 0, SDL_MOUSEWHEEL_NORMAL),
                "", "horizontal wheel motion is not a zoom");
-        // Raw SDL input must preserve the exact RMB down/motion/up sequence
-        // for the adventure-map gesture router. In particular, an up at a
-        // changed coordinate must retain that final motion rather than click
-        // the old start. This is platform-level, not an in-game popup test.
+        // Raw SDL input preserves the precise LMB gesture sequence. The
+        // executive, not SDL, decides whether it is a click or camera pan.
         moveMouse(400,300);
-        expect(rightMouse(400,300,true),"R400,300 ","RMB down coordinates");
-        expect(moveMouse(402,301),"m ","subthreshold right-button movement");
-        expect(moveMouse(450,340),"m ","RMB drag movement");
-        expect(rightMouse(453,342,false),"m r453,342 ","RMB up retains final displacement");
+        expect(mouseButton(400,300,true,SDL_BUTTON_LEFT),"L ","LMB down");
+        expect(moveMouse(402,301),"m ","subthreshold left-button movement");
+        expect(moveMouse(450,340),"m ","LMB drag movement");
+        expect(mouseButton(453,342,false,SDL_BUTTON_LEFT),"m l ","LMB up retains final displacement");
         moveMouse(400,300);
-        expect(rightMouse(400,300,true),"R400,300 ","short RMB down");
-        expect(rightMouse(400,300,false),"r400,300 ","short RMB up remains original click pair");
+        for (int click=0;click<2;++click) {
+            expect(mouseButton(400,300,true,SDL_BUTTON_LEFT),"L ","ordinary LMB down");
+            expect(mouseButton(400,300,false,SDL_BUTTON_LEFT),"l ","ordinary LMB up");
+        }
+        expect(mouseButton(400,300,true),"R400,300 ","RMB down delivered immediately");
+        expect(mouseButton(400,300,false),"r400,300 ","RMB original release");
         if (g_wrong)
             return 1;
     }
