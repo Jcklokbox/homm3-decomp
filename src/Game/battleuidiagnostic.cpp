@@ -86,7 +86,10 @@ int renderBattleUIDiagnostic(const char* output)
     }
     layer.queue(g.capacity());
     for(int i=0;i<g.capacity();++i) {
-        const int frame=2+(i*9+7)%(portraits->GetNumFrames()-2);
+        // Only actual standard town creatures, not the unused placeholder
+        // frames present later in the original asset.
+        constexpr int types[]={7,19,25,34,48,53,61,74,81,92,100,111,117,12,22,32,42,52,62,72};
+        const int frame=2+types[i%20]%(portraits->GetNumFrames()-2);
         const auto* f=portraits->GetFrame(0,frame);
         std::printf("Slot %d: frame %d, %dx%d\n",i,frame,f->GetWidth(),f->GetHeight());
         const auto team=teams?teams->Palette[(i%3)*32+15]:combatstyle::rgb(145,60,28);
@@ -120,7 +123,7 @@ int renderBattleUIDiagnostic(const char* output)
             const auto source=uilayout::anchor({0,0,96,80},s->GetWidth(),s->GetHeight(),uilayout::Align::Center,uilayout::Align::Center);
             if(!nativesprite::drawWhole(s,state,&original,source))return 1;
             Bitmap16Bit fitted(a.width,a.height);
-            if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height},true))return 1;
+            if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height},true,i))return 1;
             snapshot(sheet,original,x,y+17);snapshot(sheet,fitted,x+106,y+17);
         }
     }

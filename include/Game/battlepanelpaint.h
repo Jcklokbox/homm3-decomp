@@ -18,14 +18,20 @@ struct Card {
 };
 inline void text(Bitmap16Bit& tile,font* face,const char* value,Rect area,font::TColor color) {
     if(!face||!value||!*value||area.width<=0||area.height<=0)return;
-    // Draw the actual native font at game scale, then resample its coverage
-    // into the independently allocated high-resolution box.
-    int w=std::max(1,battlelayer::standard.px(area.width)),h=std::max(1,battlelayer::standard.px(area.height));
+    // Render one complete native text line before fitting. A small panel
+    // box is not an appropriate clipping region for an unscaled font.
+    // The previous 15px logical round box could omit a taller MEDFONT
+    // digit entirely. Size the temporary raster from actual font metrics.
+    const int w=std::max(1,face->LongestLineWidth(value)+2),h=std::max<int>(1,face->fs.height+2);
     Bitmap16Bit a(w,h),b(w,h);
     a.FillRect(0,0,w,h,0);b.FillRect(0,0,w,h,0xffff);
     for(auto* image:{&a,&b})
         face->DrawBoundedString(value,image,0,0,w,h,color,font::CENTER_JUSTIFIED|font::VERT_CENTER_JUSTIFIED);
-    nativesprite::scaleCoverage(w,h,area,
+    const auto wanted=uilayout::anchor(area,std::min(area.width,battlelayer::designFor(w)),
+                                       std::min(area.height,battlelayer::designFor(h)),
+                                       uilayout::Align::Center,uilayout::Align::Center);
+    const auto dest=battlebutton::fitWhole({0,0,w,h},wanted);
+    nativesprite::scaleCoverage(w,h,dest,
         [&](int x,int y){auto p=*a.GetMap(x,y);return nativesprite::Pixel{p,p==*b.GetMap(x,y)};},
         [&](int x,int y){return *tile.GetMap(x,y);},
         [&](int x,int y,u16 c){*tile.GetMap(x,y)=c;});
@@ -37,7 +43,7 @@ inline void begin(battlelayer::Layer& layer,Bitmap16Bit& screen,Bitmap816* leath
 inline bool buttonTile(battlelayer::Layer& layer,int slot,const CSprite* sprite,int frame,Bitmap816* leather) {
     const auto r=layer.geometry.gridCell(slot);
     Bitmap16Bit tile(r.width,r.height);
-    if(!battlebutton::draw(sprite,frame,leather,&tile,{0,0,r.width,r.height},true))return false;
+    if(!battlebutton::draw(sprite,frame,leather,&tile,{0,0,r.width,r.height},true,slot))return false;
     layer.artwork(tile,r);
     return true;
 }
@@ -65,7 +71,7 @@ inline void card(battlelayer::Layer& layer,int slot,Bitmap816* leather,CSprite* 
     drawFittedNativeBitmap(leather,&tile,{0,0,r.width,r.height},0,0);
     if(e.round) {
         char number[16];std::snprintf(number,sizeof(number),"%d",e.round);
-        text(tile,roundFont,number,{4,16,64,28},font::HEADING);
+        text(tile,roundFont?roundFont:countFont,number,{4,9,64,43},font::HEADING);
         text(tile,countFont,e.roundLabel,{4,59,64,23},font::HEADING);
     } else {
         if(portrait(portraits,e.frame,tile,{4,4,64,63})) {

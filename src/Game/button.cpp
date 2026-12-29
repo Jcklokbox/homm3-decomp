@@ -333,7 +333,7 @@ void button::Draw() const
         const bool combat=m_battleCell>=0 && m_battleCell<8;
         if(combat) {
             auto* leather=ResourceManager::GetBitmap816("diboxbck.pcx");
-            const bool drawn=battlebutton::draw(buttonIcon,frame,leather,screen,{dx,dy,width,height});
+            const bool drawn=battlebutton::draw(buttonIcon,frame,leather,screen,{dx,dy,width,height},false,m_battleCell);
             if(drawn && layer.active && leather) {
                 if(battlepaint::buttonTile(layer,m_battleCell,buttonIcon,frame,leather))
                     layer.copyTo(screen,layer.geometry.gridCell(m_battleCell));

@@ -73,7 +73,7 @@ constexpr i32 maxSlots(bool extended,Rect region) {
     return extended?uilayout::pacedCapacity(region.width,cardWidth(true),cardPitchNumerator,cardPitchDenominator,cardPitchPhase)
                    :uilayout::capacity(region.width,cardWidth(false),cardGap(false));
 }
-constexpr i32 maxSlots(bool extended) { return maxSlots(extended,layout(extended).queue); }
+constexpr i32 maxSlots(bool extended) { return extended?battlelayer::standard.capacity():maxSlots(false,layout(false).queue); }
 constexpr i32 pageStart(bool extended,Rect region,i32 requested,i32 count) {
     return std::clamp(requested,0,std::max(0,count-maxSlots(extended,region)));
 }
@@ -85,44 +85,58 @@ struct Cards {
     bool extended;
     Rect region;
     i32 start,count,width,firstX;
+    battlelayer::Geometry geometry{};
     constexpr i32 gap() const { return cardGap(extended); }
     constexpr Rect card(i32 slot) const {
-        return extended?Rect{region.x+(battlelayer::standard.px(battlelayer::standard.card(slot).x)-battlelayer::standard.px(battlelayer::standard.queueBox().x)),region.y,cardWidth(true),region.height}
+        return extended?geometry.logical(geometry.card(slot))
                        :uilayout::slot(region,width,gap(),slot);
     }
     constexpr Rect portrait(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+2,c.width-4,logical(67)-logical(4)}
+        return extended ? geometry.logical({geometry.card(slot).x+4,4,64,63})
                         : Rect{c.x+2,c.y+1,32,c.height-2};
     }
     constexpr Rect flagBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+logical(75),0,0}
+        return extended ? geometry.logical({geometry.card(slot).x+4,75,0,0})
                         : Rect{c.x+35,c.y+1,c.width-37,18};
     }
     constexpr Rect healthBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended?Rect{c.x+2,c.y+logical(67),c.width-4,logical(75)-logical(67)}
+        return extended?geometry.logical({geometry.card(slot).x+4,67,64,8})
                        :Rect{c.x,c.y,0,0};
     }
     constexpr Rect countBox(i32 slot) const {
         const Rect c=card(slot);
-        return extended ? Rect{c.x+2,c.y+logical(75),c.width-4,logical(95)-logical(75)}
+        return extended ? geometry.logical({geometry.card(slot).x+4,75,64,20})
                         : Rect{c.x+35,c.y+20,c.width-37,11};
     }
 };
 
 // A slot always has the same native pitch at a given layout. The compositor
 // alone scales the UI to the user's display. Advancing turns cannot resize it.
+constexpr Cards cards(battlelayer::Geometry g,i32 itemCount,i32 page) {
+    const i32 start=std::clamp(page,0,std::max(0,itemCount-g.capacity()));
+    const i32 count=std::clamp(itemCount-start,0,g.capacity());
+    const auto q=g.logical(g.queueBox());
+    return {true,q,start,count,count?cardWidth(true):0,q.x,g};
+}
 constexpr Cards cards(bool extended,Rect region,i32 itemCount,i32 page)
 {
-    const i32 start=pageStart(extended,region,page,itemCount);
-    const i32 count=std::clamp(itemCount-start,0,maxSlots(extended,region));
-    if (!count) return {extended,region,start,0,0,region.x};
-    return {extended,region,start,count,cardWidth(extended),region.x};
+    if(extended) {
+        // Convenience for old callers providing just the queue region;
+        // production uses the explicit geometry overload above.
+        const auto fixed=nominalWidth-battlelayer::standard.logical(battlelayer::standard.queueBox()).width;
+        const i32 width=region.width+fixed;
+        const i32 origin=region.x-battlelayer::standard.logical(battlelayer::standard.queueBox()).x;
+        return cards(battlelayer::Geometry{width,origin},itemCount,page);
+    }
+    const i32 start=pageStart(false,region,page,itemCount);
+    const i32 count=std::clamp(itemCount-start,0,maxSlots(false,region));
+    return {false,region,start,count,count?cardWidth(false):0,region.x,{}};
 }
 constexpr Cards cards(bool extended,i32 itemCount,i32 page) {
-    return cards(extended,layout(extended).queue,itemCount,page);
+    return extended?cards(battlelayer::standard,itemCount,page):cards(false,layout(false).queue,itemCount,page);
 }
 constexpr i32 slotAt(const Cards& c,i32 x,i32 y)
 {

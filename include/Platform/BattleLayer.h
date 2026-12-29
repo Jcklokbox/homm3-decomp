@@ -16,14 +16,14 @@ constexpr int W=1460,H=156, nativeW=800,nativeH=85,board=556,topClear=2,field=bo
 // One fixed-height, responsive control/fill/control layout. Coordinates
 // in the high resolution raster are relative to the *available* canvas.
 // Conversion rounds each edge once; logical hitboxes use the same edges.
-constexpr int groupBorder=3,groupPadding=2,buttonGap=3;
+constexpr int groupBorder=4,groupPadding=0,buttonGapX=2,buttonGapY=3;
 constexpr int designFor(int width) {return (width*W+nativeW/2)/nativeW;}
 struct Geometry {
     int width=nativeW,origin=0;
     constexpr int designWidth() const {return designFor(width);}
     constexpr auto columns() const {
-        return uilayout::arrange({3,0,designWidth()-6,152},uilayout::Axis::Row,
-            std::array{uilayout::fixed(186),uilayout::fill(),uilayout::fixed(186)},1);
+        return uilayout::arrange({3,0,designWidth()-6,149},uilayout::Axis::Row,
+            std::array{uilayout::fixed(177),uilayout::fill(),uilayout::fixed(177)},1);
     }
     constexpr auto center() const {
         return uilayout::arrange(columns()[1],uilayout::Axis::Column,
@@ -37,10 +37,10 @@ struct Geometry {
         const Rect group=i<4?left():right();
         constexpr int inset=groupBorder+groupPadding;
         const int innerW=group.width-2*inset,innerH=group.height-2*inset;
-        const int firstW=(innerW-buttonGap+1)/2,firstH=(innerH-buttonGap+1)/2;
+        const int firstW=(innerW-buttonGapX+1)/2,firstH=(innerH-buttonGapY+1)/2;
         const bool lc=!(i%2),tc=i%4<2;
-        return {group.x+inset+(lc?0:firstW+buttonGap),group.y+inset+(tc?0:firstH+buttonGap),
-            lc?firstW:innerW-buttonGap-firstW,tc?firstH:innerH-buttonGap-firstH};
+        return {group.x+inset+(lc?0:firstW+buttonGapX),group.y+inset+(tc?0:firstH+buttonGapY),
+            lc?firstW:innerW-buttonGapX-firstW,tc?firstH:innerH-buttonGapY-firstH};
     }
     constexpr Rect card(int slot) const {
         return {queueBox().x+(48+slot*(72*64+21)+32)/64,0,72,100};
@@ -109,7 +109,7 @@ struct Layer {
         remember(screen,{geometry.origin,field,geometry.width,nativeH});
         // No enclosing frame: the underlying game owns the battlefield
         // perimeter. Only the independent widget groups have gold trim.
-        const u32 bevel[]={0xff423619,0xffa78942,0xffe1c982};
+        const u32 bevel[]={0xff34291a,0xff806832,0xffc09f54,0xffe6cc88};
         for(auto group:{geometry.left(),geometry.right()}) {
             // Explicitly own the free spacing pixels too. Sampling the
             // untouched native leather before buttons draw prevents the
@@ -122,11 +122,12 @@ struct Layer {
             const int start=group.x==geometry.left().x?0:4;
             const auto a=geometry.gridCell(start),b=geometry.gridCell(start+1),c=geometry.gridCell(start+2);
             // One raised shared cross, not a second outline around artwork.
-            const u32 rail[]={0xff967542,0xffd5b76e,0xff6b4e2a};
-            for(int i=0;i<buttonGap;++i) {
-                fill({a.x+a.width+i,a.y,1,c.y+c.height-a.y},rail[i]);
-                fill({a.x,a.y+a.height+i,b.x+b.width-a.x,1},rail[i]);
-            }
+            const u32 railX[]={0xffd9c283,0xff716343};
+            const u32 railY[]={0xff655a3b,0xffceb77c,0xff877952};
+            for(int i=0;i<buttonGapX;++i)
+                fill({a.x+a.width+i,a.y,1,c.y+c.height-a.y},railX[i]);
+            for(int i=0;i<buttonGapY;++i)
+                fill({a.x,a.y+a.height+i,b.x+b.width-a.x,1},railY[i]);
         }
     }
     void logTrim() {

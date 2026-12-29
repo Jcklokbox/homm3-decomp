@@ -7,6 +7,7 @@
 #include "Game/queuecard.h"
 #include "Game/nativesprite.h"
 #include "Game/battlebuttonskin.h"
+#include "Game/battlepanelpaint.h"
 #include "cspriteframe.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -44,6 +45,20 @@ int main(int argc,char**){
  if(fsr) check(platform::setGraphicsFilter(platform::GraphicsFilter::Fsr) && platform::effectiveGraphicsFilter()==platform::GraphicsFilter::Fsr,"active FSR renderer");
  if(!fsr) check(SDL_SetWindowSize(win,1460,1173),"size physical output");
  SDL_PumpEvents();SDL_Delay(10);
+ // A genuine native font taller than the old logical round-number box.
+ // Prove the glyph is visible without any commercial font bytes.
+ font::TFontSpec spec{};spec.height=23;spec.abc['2'].abcB=7;
+ std::vector<u8> glyph(7*23,0);
+ for(int y=1;y<22;++y)for(int x=1;x<6;++x)if(y<4||y>18||x==3)glyph[y*7+x]=255;
+ font tall("fixture.fnt",spec,glyph.size(),glyph.data());
+ TPalette16 fp;for(auto& c:fp.Palette)c=0xffdf;tall.SetPalette(fp);
+ Bitmap16Bit number(72,100);number.FillRect(0,0,72,100,0x41c3);
+ battlepaint::text(number,&tall,"2",{4,9,64,43},font::HEADING);
+ int visible=0;
+ for(int y=0;y<100;++y)for(int x=0;x<72;++x)if(*number.GetMap(x,y)!=0x41c3){
+    check(x>=4&&x<68&&y>=9&&y<52,"complete text stays in allocated raster");++visible;
+ }
+ check(visible>60,"tall round number is rendered, not omitted");
  Bitmap16Bit native(800,kBattleHeight);
  native.FillRect(0,0,800,kBattleHeight,leather);
  native.FillRect(0,0,800,bl::board,board);
@@ -100,7 +115,7 @@ int main(int argc,char**){
  auto goldNear=[&](int x,int y){return gold(physical(x,y-1))||gold(physical(x,y))||gold(physical(x,y+1));};
  check(goldNear(200,2)&&goldNear(40,2)&&goldNear(1400,2),"both sides and top card bevel intact");
  check(!gold(physical(0,50))&&!gold(physical(1459,50))&&!gold(physical(730,155)),"no shared side/bottom frame");
- check(goldNear(100,150)&&goldNear(1400,150),"both bottom group frames rendered, no black half");
+ check(goldNear(100,147)&&goldNear(1400,147),"both bottom group frames rendered, no black half");
  const auto a=bl::gridCell(1);
  const auto f=battlebutton::fitWhole({0,0,48,36},battlebutton::artworkBox(a,true));
  auto green=[](u32 c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return g>125&&g>r+50&&g>b+50;};
@@ -114,11 +129,14 @@ int main(int argc,char**){
  // and verify the rendered normal-size screenshot separately.
  check(layer.output[y*bl::W+first.x+first.width]!=bl::argb(leather),"vertical gap owns gold rail");
  check(layer.output[(first.y+first.height)*bl::W+first.x+first.width/2]!=bl::argb(leather),"horizontal gap owns gold rail");
- check(down.y-first.y-first.height==bl::buttonGap,"gap owned by group background");
- check(layer.output[(bl::left.y+bl::groupBorder)*bl::W+first.x+first.width/2]==bl::argb(leather),"positive real group padding");
- if(f.y>a.y)check(!green(physical(a.x+a.width/2,a.y)),"content stays inside full frame, no extra border");
+ check(down.y-first.y-first.height==bl::buttonGapY,"gap owned by group background");
+ check(layer.output[(bl::left.y+bl::groupBorder-1)*bl::W+first.x+first.width/2]!=bl::argb(leather),
+       "outer frame directly touches the complete button cell");
+ for(int yy=a.y;yy<a.y+a.height;++yy)for(int xx=a.x;xx<a.x+a.width;++xx)
+    if(!f.contains(xx,yy))check(!green(layer.output[yy*bl::W+xx]),"edge extension never duplicates a unique glyph");
+ if(f.y>a.y)check(!green(layer.output[a.y*bl::W+a.x+a.width/2]),"content stays inside full frame, no extra border");
  if(const char* out=std::getenv("HOMM3_PANEL_TEST_BMP"))check(SDL_SaveBMP(image,out),"save actual synthetic render");
- std::printf("Production SDL frame %dx%d: top clearance, independent borders, actual free padding/gap and connected edge-crossing DEF (%dx%d) passed\n",image->w,image->h,f.width,f.height);
+ std::printf("Production SDL frame %dx%d: top clearance, independent borders, flush shared rails and connected edge-crossing DEF (%dx%d) passed\n",image->w,image->h,f.width,f.height);
  SDL_DestroySurface(image);layer.clear();check(platform::setWindowHeight(kHeight),"exit battle");
  platform::releaseSurface(front);platform::host::shutdown();return 0;
 }

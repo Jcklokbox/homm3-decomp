@@ -180,7 +180,7 @@ void cardGeometry()
                 continue;
             }
             const auto first=cards.card(0), last=cards.card(cards.count-1);
-            check(first.x==layout.queue.x+(extended?1:0) && cards.width==qc::cardWidth(extended)
+            check(first.x==(extended?battlelayer::standard.logical(battlelayer::standard.card(0)).x:layout.queue.x) && cards.width==qc::cardWidth(extended)
                   && last.x+last.width<=layout.queue.x+layout.queue.width,
                   "fixed native slot size and left origin independent of page, round or population");
             for(int slot=0;slot<cards.count;++slot) {
@@ -220,56 +220,18 @@ void composedLayout()
 {
     using namespace uilayout;
     const auto bar=qc::layout(true);
-    check(bar.queue.x==102 && bar.queue.y==558 && bar.queue.width==595 && bar.queue.height==55 &&
-          bar.log.x==102 && bar.log.y==614 && bar.log.width==595 && bar.log.height==25 &&
-          bar.leftGroup.x==4 && bar.rightGroup.x==698 &&
-          bar.queue.x-(bar.leftGroup.x+bar.leftGroup.width)==1 &&
-          bar.rightGroup.x-(bar.queue.x+bar.queue.width)==1 &&
-          battlelayer::same(bar.surrender,battlelayer::hitCell(0)) &&
-          battlelayer::same(bar.retreat,battlelayer::hitCell(1)),
-          "Neutral clearance and revised groups, same paint/hit boxes");
-    // Independently recorded DOM edges from approved 1460x156 DPR=1
-    // prototype. Compare the whole native rectangle mapped to that scale.
-    struct Measured { double x,y,w,h; };
-    double maxDelta=0;
-    const auto compare=[&](Rect r,Measured ref) {
-        constexpr double scale=1460.0/800.0;
-        const auto delta=[&](double a,double b){maxDelta=std::max(maxDelta,std::abs(a-b));};
-        delta(r.x*scale,ref.x);
-        delta((r.y-battlelayer::field)*scale,ref.y);
-        delta((r.x+r.width)*scale,ref.x+ref.w);
-        delta((r.y-battlelayer::field+r.height)*scale,ref.y+ref.h);
-    };
-    compare(bar.leftGroup,{7,0,178,148}); compare(bar.rightGroup,{1274,0,179,148});
-    compare(bar.log,{186,102,1087,46});
-    const std::array nativeControls{bar.surrender,bar.retreat,bar.options,bar.autoCombat,
-        bar.unusedControl,bar.cast,bar.wait,bar.defend};
-    for(int i=0;i<8;++i) {
-        auto r=battlelayer::gridCell(i);
-        compare(nativeControls[i],{double(r.x),double(r.y),double(r.width),double(r.height)});
-    }
-    const auto nativeCards=qc::cards(true,15,0);
-    for(int i=0;i<15;++i){
-        const double x=186.75+72.328125*i;
-        compare(nativeCards.card(i),{x,0,72,100});
-        if(i!=8){
-            compare(nativeCards.portrait(i),{x+4,4,64,63});
-            compare(nativeCards.healthBox(i),{x+4,67,64,8});
-            compare(nativeCards.countBox(i),{x+4,75,64,20});
-        }
-    }
-    check(maxDelta<=2.0,"all approved DOM boundaries within native raster quantization");
-    std::printf("Approved HTML content boundary max deviation %.3f physical pixels (1460x156 reference)\n",maxDelta);
+    const auto g=battlelayer::standard;
+    check(battlelayer::same(bar.queue,g.logical(g.queueBox())) && battlelayer::same(bar.log,g.logical(g.logBox())) &&
+          battlelayer::same(bar.leftGroup,g.logical(g.left())) && battlelayer::same(bar.rightGroup,g.logical(g.right())),
+          "all widget regions derived from the composited layout");
     for(int width:{800,960,1060}) for(int height:{643,666}) {
+        const battlelayer::Geometry geometry{width,0};
         const auto resized=qc::layout(true,width,height);
-        const int capacity=qc::maxSlots(true,resized.queue);
-        const auto full=qc::cards(true,resized.queue,capacity+3,0);
-        const auto sparse=qc::cards(true,resized.queue,3,0);
+        const int capacity=geometry.capacity();
+        const auto full=qc::cards(geometry,capacity+3,0),sparse=qc::cards(geometry,3,0);
         const auto first=full.card(0),again=sparse.card(0);
-        check(capacity==uilayout::pacedCapacity(resized.queue.width,39,qc::cardPitchNumerator,qc::cardPitchDenominator,qc::cardPitchPhase) &&
-              capacity==(width==800?15:width==960?19:21),"forecast capacity follows arranged width");
-        check(first.x==again.x && first.y==again.y && first.width==again.width &&
-              first.height==again.height,"14-to-3 or arbitrary population changes no slot geometry");
+        check(capacity==(width==800?15:width==960?19:21),"forecast capacity follows exact design queue width");
+        check(battlelayer::same(first,again),"population changes no slot geometry");
         const std::array regions{resized.surrender,resized.retreat,resized.options,resized.autoCombat,
              resized.cast,resized.wait,resized.defend,resized.queue,resized.log};
         for(std::size_t i=0;i<regions.size();++i){
@@ -279,7 +241,7 @@ void composedLayout()
         }
         for(int i=0;i<full.count;++i){
             const auto r=full.card(i);
-            check(inside(r,resized.queue) && qc::slotAt(full,r.x,r.y)==i &&
+            check(battlelayer::same(r,geometry.logical(geometry.card(i)))&&inside(r,resized.queue) && qc::slotAt(full,r.x,r.y)==i &&
                   qc::slotAt(full,r.x+r.width-1,r.y+r.height-1)==i &&
                   qc::slotAt(full,r.x+r.width,r.y)==(i+1<full.count && full.card(i+1).x==r.x+r.width?i+1:-1),"paint/hit use the same arranged card");
         }

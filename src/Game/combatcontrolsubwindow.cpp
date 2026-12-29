@@ -321,7 +321,7 @@ class TCombatQueueWidget : public bitmapBorder {
     i32 Capacity() const { return extended?battlelayer::Geometry{canvasWidth(),-screenMargin()}.capacity():queuecard::maxSlots(false,Region()); }
     queuecard::Cards Cards() const {
         if(!extended)return queuecard::cards(false,Region(),static_cast<i32>(entries.size()),page);
-        return {true,Region(),page,std::clamp(static_cast<i32>(entries.size())-page,0,Capacity()),queuecard::cardWidth(true),Region().x};
+        return queuecard::cards(battlelayer::Geometry{canvasWidth(),-screenMargin()},static_cast<i32>(entries.size()),page);
     }
     i32 LimitPage(i32 requested) const {return std::clamp(requested,0,std::max(0,static_cast<i32>(entries.size())-Capacity()));}
     queuecard::Rect absolute(queuecard::Rect rect) const {
@@ -425,11 +425,7 @@ public:
         page=next; return true;
     }
     const army* ArmyAt(i32 sx,i32 sy) const {
-        i32 slot=-1;
-        if(extended) {
-            const battlelayer::Geometry g{canvasWidth(),-screenMargin()};
-            for(i32 i=0;i<Cards().count;++i)if(g.logical(g.card(i)).contains(sx,sy)){slot=i;break;}
-        } else slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
+        const i32 slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
         if (!showCards || !(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
         const Entry& e=entries[page+slot];
         return e.stack && e.stack->armyType==e.type && e.stack->numTroops>0
@@ -624,7 +620,13 @@ void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool upda
     if (m_extended || queueVisible) m_queueWidget->status |= widget::WIDGET_DRAWN;
     else m_queueWidget->status &= ~widget::WIDGET_DRAWN;
     if (logVisible) m_rolloverWidget->status |= widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE;
-    else m_rolloverWidget->status &= ~(widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE);
+    else {
+        m_rolloverWidget->status &= ~(widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE);
+        // Chat owns the log rectangle while active. Do not leave the
+        // high-resolution log text from the previous widget underneath.
+        auto& layer=battlelayer::panel();
+        if(m_extended&&layer.active)layer.fill(layer.geometry.logBox(),0);
+    }
     UpdateScrollButtons();
     if (!m_queueDirty || !update) return;
     if (m_extended || m_queueVisible) m_queueWidget->Draw();
