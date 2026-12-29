@@ -11,10 +11,14 @@ constexpr int W=1460,H=156, nativeW=800,nativeH=85,board=556,topClear=2,field=bo
 // The battlefield supplies its own outer border. The control panel is
 // three independent groups, with a narrow neutral gap above and below.
 // Reclaim the removed decorative perimeter for real button area.
-constexpr Rect left{2,0,183,154}, right{1274,0,184,154}, logBox{186,102,1087,52};
+// Approved HTML box dimensions; the removed outer perimeter stays absent,
+// but its surrounding empty margin is retained as neutral leather.
+constexpr Rect left{7,0,178,148}, right{1274,0,179,148}, logBox{186,102,1087,46};
 // Each border, free inset and gap owns its own pixels. The whole
 // DEF is a content image, not a nine-slice skin.
-constexpr int groupBorder=4,groupPadding=2,buttonGap=3,buttonBorder=2,buttonPadding=1;
+// One pixel of actual free padding/gap, in addition to the group frame.
+// The original DEF owns its own baked button bevel; no decorative ring.
+constexpr int groupBorder=4,groupPadding=1,buttonGap=1;
 constexpr Rect gridCell(int i) {
     const Rect group=i<4?left:right;
     constexpr int inset=groupBorder+groupPadding;
@@ -24,9 +28,7 @@ constexpr Rect gridCell(int i) {
     return {group.x+inset+(leftCell?0:firstW+buttonGap),group.y+inset+(topCell?0:firstH+buttonGap),
             leftCell?firstW:innerW-buttonGap-firstW,topCell?firstH:innerH-buttonGap-firstH};
 }
-constexpr Rect buttonContent(Rect cell,int border=buttonBorder,int padding=buttonPadding) {
-    return uilayout::inset(cell,{border+padding,border+padding,border+padding,border+padding});
-}
+constexpr Rect buttonContent(Rect cell) {return cell;}
 constexpr Rect card(int slot) {
     // Chromium stores the .33 gap as 21/64 of a pixel.
     return {186+(48+slot*(72*64+21)+32)/64,0,72,100};

@@ -19,7 +19,7 @@ int main() {
     auto pixel=[&](int x,int y){return l.paint[y*W+x];};
     for(int x=0;x<W;++x) {
         check(bool(pixel(x,0))==((x>=left.x&&x<left.x+left.width)||(x>=right.x&&x<right.x+right.width)),"individual top borders, no extra rail");
-        for(int y=154;y<156;++y)check(pixel(x,y)==0,"no enclosing bottom trim");
+        for(int y=148;y<156;++y)check(pixel(x,y)==0,"no enclosing bottom trim");
     }
     check(!pixel(186,100) && !pixel(186,101),"row gap");
     const auto b=queuecard::layout(true);
@@ -27,7 +27,7 @@ int main() {
     std::size_t checked=0;
     for(int i=0;i<8;++i) {
         auto r=gridCell(i);
-        check(r.width>=84 && r.height>=69,"contained button size");
+        check(r.width>=83 && r.height>=68,"contained button size");
         check(!art(i).contains(r.x+r.width,r.y),"art bounded");
         check(same(regions[i],hitCell(i)),"one grid for paint and hit testing");
         check(regions[i].contains(nx(r.x+r.width/2),field+ny(r.y+r.height/2)),"hit center");
@@ -63,8 +63,8 @@ int main() {
         l.health(i,32);
         check(pixel(r.x+35,70)!=pixel(r.x+36,70),"half health");
     }
-    for(int y=102;y<154;++y) for(int x=186;x<1273;++x)
-        check(bool(pixel(x,y))==(x<191||x>=1268||y<107||y>=149),"5px log");
+    for(int y=102;y<148;++y) for(int x=186;x<1273;++x)
+        check(bool(pixel(x,y))==(x<191||x>=1268||y<107||y>=143),"5px log");
     l.queue(0);
     check(!pixel(187,0)&&!pixel(204,70),"no hidden queue frame");
     auto src=native.data.data()+field*800;

@@ -89,11 +89,14 @@ void wholeDef()
         const uilayout::Rect dst{0,0,a.width,a.height};
         Bitmap16Bit tile(a.width,a.height);
         tile.FillRect(0,0,a.width,a.height,guard);
-        check(battlebutton::draw(&sprite,state,nullptr,&tile,dst,true),"complete state frame");
-        check(*tile.GetMap(0,0)==0x2104 && *tile.GetMap(1,1)==0xd5d0,
-              "outer border independent of native image");
+        check(battlebutton::draw(&sprite,state,nullptr,&tile,dst),"complete state frame");
+        const auto whole=battlebutton::fitWhole({0,0,sw,sh},battlelayer::buttonContent(dst));
+        check(*tile.GetMap(whole.x+5,whole.y)==palette.Palette[state==1?12:11] &&
+              *tile.GetMap(whole.x+5,whole.y+whole.height-1)==palette.Palette[state==1?11:12],
+              "only the baked DEF's own outer highlight and shadow are painted");
+        if(whole.y>0)check(*tile.GetMap(whole.x+5,whole.y-1)==guard,"aspect padding is plain background, no second frame");
         tile.FillRect(0,0,a.width,a.height,guard);
-        check(battlebutton::draw(&crossing,0,nullptr,&tile,dst,true),"edge-crossing frame");
+        check(battlebutton::draw(&crossing,0,nullptr,&tile,dst),"edge-crossing frame");
         const auto fit=battlebutton::fitWhole({0,0,sw,sh},battlelayer::buttonContent(dst));
         const int x=fit.x+fit.width/2,y=fit.y+fit.height/2;
         for(int i=fit.y;i<fit.y+fit.height;++i)

@@ -58,9 +58,9 @@ int renderBattleUIDiagnostic(const char* output)
     auto& layer=bl::panel();layer.begin(&native);
     for(int i=0;i<8;++i) {
         const auto r=bl::hitCell(i),a=bl::gridCell(i);
-        if(!battlebutton::draw(sprites[i],0,leather,&native,r,false))return 1;
+        if(!battlebutton::draw(sprites[i],0,leather,&native,r))return 1;
         Bitmap16Bit tile(a.width,a.height);
-        if(!battlebutton::draw(sprites[i],0,leather,&tile,{0,0,a.width,a.height},true))return 1;
+        if(!battlebutton::draw(sprites[i],0,leather,&tile,{0,0,a.width,a.height}))return 1;
         layer.remember(&native,r);layer.artwork(tile,a);
     }
     layer.queue(15);layer.logTrim();
@@ -96,7 +96,7 @@ int renderBattleUIDiagnostic(const char* output)
             // when a localized resource is larger than the sheet's sample.
             if(!nativesprite::drawWhole(s,state,&original,source))return 1;
             Bitmap16Bit fitted(a.width,a.height);
-            if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height},true))return 1;
+            if(!battlebutton::draw(s,state,leather,&fitted,{0,0,a.width,a.height}))return 1;
             snapshot(sheet,original,x,y+17);
             snapshot(sheet,fitted,x+106,y+17);
         }

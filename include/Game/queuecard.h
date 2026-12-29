@@ -38,7 +38,7 @@ constexpr BarLayout extendedLayout(Rect bar)
     using namespace uilayout;
     // Keep a full native pixel gap on both sides even when 1px/1.825 rounds
     // one of the edges to touch. Both groups retain their measured anchors.
-    const Rect content=inset(bar,{logical(2),battlelayer::topClear,logical(2),logical(2)});
+    const Rect content=inset(bar,{logical(7),battlelayer::topClear,logical(7),logical(8)});
     const auto columns=arrange(content,Axis::Row,
         std::array{fixed(groupLeft),fill(),fixed(groupRight)},logical(1));
     const auto timeline=arrange(columns[1],Axis::Column,

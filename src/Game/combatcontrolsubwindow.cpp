@@ -112,14 +112,14 @@ public:
         drawFittedNativeBitmap(leather,screen,dst,0,0);
         const auto bar=queuecard::extendedLayout({dst.x,dst.y,dst.width,dst.height});
         const auto empty=bar.unusedControl;
-        battlebutton::draw(nullptr,0,leather,screen,empty,false);
+        battlebutton::draw(nullptr,0,leather,screen,empty);
         auto& layer=battlelayer::panel();
         if (dst.x==0 && dst.y==battlelayer::board && dst.width==battlelayer::nativeW &&
             dst.height==battlelayer::nativeH+battlelayer::topClear && !std::getenv("HOMM3_NATIVE_BELT")) {
             layer.begin(screen);
             const auto r=battlelayer::gridCell(4);
             Bitmap16Bit tile(r.width,r.height);
-            if(leather && battlebutton::draw(nullptr,0,leather,&tile,{0,0,r.width,r.height},true))
+            if(leather && battlebutton::draw(nullptr,0,leather,&tile,{0,0,r.width,r.height}))
                 layer.artwork(tile,r);
         } else {
             layer.clear();

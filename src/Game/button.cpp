@@ -332,11 +332,11 @@ void button::Draw() const
         const bool combat=m_battleCell>=0 && m_battleCell<8;
         if(combat) {
             auto* leather=ResourceManager::GetBitmap816("diboxbck.pcx");
-            const bool drawn=battlebutton::draw(buttonIcon,frame,leather,screen,{dx,dy,width,height},false);
+            const bool drawn=battlebutton::draw(buttonIcon,frame,leather,screen,{dx,dy,width,height});
             if(drawn && layer.active && leather) {
                 const auto r=battlelayer::gridCell(m_battleCell);
                 Bitmap16Bit tile(r.width,r.height);
-                if(battlebutton::draw(buttonIcon,frame,leather,&tile,{0,0,r.width,r.height},true)) {
+                if(battlebutton::draw(buttonIcon,frame,leather,&tile,{0,0,r.width,r.height})) {
                     layer.remember(screen,{dx,dy,width,height});
                     layer.artwork(tile,r);
                 }

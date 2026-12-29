@@ -221,8 +221,8 @@ void composedLayout()
     using namespace uilayout;
     const auto bar=qc::layout(true);
     check(bar.queue.x==102 && bar.queue.y==558 && bar.queue.width==595 && bar.queue.height==55 &&
-          bar.log.x==102 && bar.log.y==614 && bar.log.width==595 && bar.log.height==28 &&
-          bar.leftGroup.x==1 && bar.rightGroup.x==698 &&
+          bar.log.x==102 && bar.log.y==614 && bar.log.width==595 && bar.log.height==25 &&
+          bar.leftGroup.x==4 && bar.rightGroup.x==698 &&
           bar.queue.x-(bar.leftGroup.x+bar.leftGroup.width)==1 &&
           bar.rightGroup.x-(bar.queue.x+bar.queue.width)==1 &&
           battlelayer::same(bar.surrender,battlelayer::hitCell(0)) &&
@@ -240,8 +240,8 @@ void composedLayout()
         delta((r.x+r.width)*scale,ref.x+ref.w);
         delta((r.y-battlelayer::field+r.height)*scale,ref.y+ref.h);
     };
-    compare(bar.leftGroup,{2,0,183,154}); compare(bar.rightGroup,{1274,0,184,154});
-    compare(bar.log,{186,102,1087,52});
+    compare(bar.leftGroup,{7,0,178,148}); compare(bar.rightGroup,{1274,0,179,148});
+    compare(bar.log,{186,102,1087,46});
     const std::array nativeControls{bar.surrender,bar.retreat,bar.options,bar.autoCombat,
         bar.unusedControl,bar.cast,bar.wait,bar.defend};
     for(int i=0;i<8;++i) {
