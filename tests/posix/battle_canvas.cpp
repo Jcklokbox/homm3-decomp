@@ -1,0 +1,213 @@
+// Real SDL framebuffer and input regression for the battle-only height.
+#include "Platform/Window.h"
+#include "Platform/Surface.h"
+#include "Platform/Input.h"
+#include "../../src/Platform/Host.h"
+#include "../../src/Platform/Window.h"
+#include <SDL3/SDL.h>
+#ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
+#define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
+#endif
+#include <SDL3/SDL_opengles2.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+using namespace platform::window;
+
+namespace {
+using platform::GraphicsFilter;
+void check(bool value,const char* what) {
+    if(!value) { std::fprintf(stderr,"battle canvas: %s (%s)\n",what,SDL_GetError()); std::exit(1); }
+}
+struct Temp {
+    std::string path;
+    Temp() {
+        std::string pattern=(std::filesystem::temp_directory_path()/"homm3-battle-canvas-XXXXXX").string();
+        if(char* p=::mkdtemp(pattern.data())) path=p;
+    }
+    ~Temp() { std::error_code ignored; if(!path.empty()) std::filesystem::remove_all(path,ignored); }
+};
+using RGB=std::array<u8,3>;
+bool matches(RGB pixel, RGB ideal) {
+    for(size_t c=0;c<3;++c)
+        if(std::abs(static_cast<int>(pixel[c])-ideal[c])>28) return false;
+    return true;
+}
+RGB read(SDL_Renderer* renderer,bool gpu,float sx,float sy) {
+    SDL_FRect viewport{};
+    i32 ow=0,oh=0;
+    check(SDL_GetRenderLogicalPresentationRect(renderer,&viewport)
+        && SDL_GetRenderOutputSize(renderer,&ow,&oh),"actual logical output rectangle");
+    const float fx=sx/width(),fy=sy/height();
+    if(gpu) {
+        auto readPixel=reinterpret_cast<PFNGLREADPIXELSPROC>(SDL_GL_GetProcAddress("glReadPixels"));
+        check(readPixel!=nullptr,"GL readPixels");
+        std::array<u8,4> px{};
+        readPixel(static_cast<i32>(viewport.x+viewport.w*fx),oh-1-static_cast<i32>(viewport.y+viewport.h*fy),1,1,GL_RGBA,GL_UNSIGNED_BYTE,px.data());
+        return {px[0],px[1],px[2]};
+    }
+    SDL_Surface* image=SDL_RenderReadPixels(renderer,nullptr);
+    check(image!=nullptr,"software readback");
+    const bool full=image->w==ow && image->h==oh;
+    i32 x=static_cast<i32>((full?viewport.x:0)+(full?viewport.w:image->w)*fx);
+    i32 y=static_cast<i32>((full?viewport.y:0)+(full?viewport.h:image->h)*fy);
+    u8 r=0,g=0,b=0,a=0;
+    check(SDL_ReadSurfacePixel(image,x,y,&r,&g,&b,&a),"software sample");
+    SDL_DestroySurface(image);
+    return {r,g,b};
+}
+void frame(SDL_Renderer* renderer,bool gpu,bool extended) {
+    check(height()==(extended?kBattleHeight:kHeight),"expected physical height");
+    markDirty(width()*height());
+    check(drawForTest(),"actual presentation draw");
+    // Sample interior points within the offscreen EGL drawable; its
+    // reported fullscreen extent may exceed the drawable near outer edges.
+    for(float x : {width()/4.0f,width()/3.0f}) {
+        check(matches(read(renderer,gpu,x,150),{255,0,0}),"top legacy board remains red");
+        check(matches(read(renderer,gpu,x,575),{0,255,0}),"original lower rows remain green");
+        if(extended)
+            check(matches(read(renderer,gpu,x,632),{0,0,255}),"new band actually rendered blue");
+    }
+    check(SDL_RenderPresent(renderer),"present after readback");
+}
+void eventAt(SDL_Renderer* renderer,SDL_Window* win,i32 expectedY) {
+    float wx=0,wy=0;
+    check(SDL_RenderCoordinatesToWindow(renderer,margin()+400.0f,static_cast<float>(expectedY),&wx,&wy),"convert logical extended point");
+    SDL_Event e{};
+    e.type=SDL_EVENT_MOUSE_MOTION;
+    e.motion.windowID=SDL_GetWindowID(win);
+    e.motion.x=wx-0.5f; e.motion.y=wy-0.5f;
+    check(SDL_PushEvent(&e),"push SDL motion");
+    e={}; e.type=SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.windowID=SDL_GetWindowID(win);
+    e.button.button=SDL_BUTTON_LEFT; e.button.down=true;
+    e.button.x=wx-0.5f; e.button.y=wy-0.5f;
+    check(SDL_PushEvent(&e),"push SDL press");
+    e.type=SDL_EVENT_MOUSE_BUTTON_UP; e.button.down=false;
+    check(SDL_PushEvent(&e),"push SDL release");
+    e={}; e.type=SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID=SDL_GetWindowID(win);
+    e.wheel.y=1; e.wheel.mouse_x=wx-0.5f; e.wheel.mouse_y=wy-0.5f;
+    check(SDL_PushEvent(&e),"push SDL wheel");
+    bool moved=false,down=false,up=false,wheel=false;
+    for(int i=0;i<100&&!(up&&wheel);++i) {
+        platform::InputEvent actual{};
+        if(!pollInput(actual)) continue;
+        if(actual.kind==platform::inputPointerMove && std::abs(actual.y-expectedY)<=1) moved=true;
+        if(actual.kind==platform::inputLeftDown) {
+            check(std::abs(actual.y-expectedY)<=1 && std::abs(actual.x-400)<=1,"actual SDL press maps through height");
+            down=true;
+        }
+        if(actual.kind==platform::inputPointerWheel) {
+            check(std::abs(actual.y-expectedY)<=1 && actual.wheelSteps==1,"actual extended SDL wheel");
+            wheel=true;
+        }
+        if(actual.kind==platform::inputLeftUp) {
+            check(std::abs(actual.y-expectedY)<=1,"actual SDL release maps through height");
+            up=true;
+        }
+    }
+    check(moved&&down&&up&&wheel,"extended pointer/mouse events reach game");
+}
+void bmpHeight(const std::string& path,i32 expected) {
+    check(saveScreen(path),"save actual source BMP");
+    std::ifstream file(path,std::ios::binary);
+    file.seekg(22);
+    std::array<u8,4> bytes{};
+    file.read(reinterpret_cast<char*>(bytes.data()),bytes.size());
+    check(file.good() && (bytes[0]+256*bytes[1]+65536*bytes[2]+16777216*bytes[3])==expected,"BMP height");
+}
+}
+int main(int argc,char** argv) {
+    const char* driver=argc>1?argv[1]:"opengles2";
+    const bool gpu=std::strcmp(driver,"software")!=0;
+    Temp tmp;
+    check(!tmp.path.empty(),"temp directory");
+    setenv("HOMM3_DATA",tmp.path.c_str(),1);
+    setenv("HOMM3_USER_DATA",(tmp.path+"/user").c_str(),1);
+    setenv("HOMM3_INPUT_RECORD","off",1);
+    setenv("HOMM3_SCREEN_WIDTH","800",1);
+    setenv("HOMM3_SCALE","nearest",1);
+    unsetenv("HOMM3_INPUT_REPLAY");
+    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,driver,SDL_HINT_OVERRIDE);
+    if(!platform::host::startup()) return 77;
+    platform::WindowSetup setup{}; setup.title="Battle canvas regression"; setup.fullScreen=gpu && !(argc>2 && std::strcmp(argv[2],"native")==0);
+    if(!platform::openWindow(setup)) { platform::host::shutdown(); return 77; }
+    int count=0; SDL_Window** wins=SDL_GetWindows(&count);
+    SDL_Window* win=count==1?wins[0]:nullptr;
+    SDL_free(wins);
+    SDL_Renderer* renderer=win?SDL_GetRenderer(win):nullptr;
+    if(!renderer || std::strcmp(SDL_GetRendererName(renderer),driver)!=0) { platform::host::shutdown(); return 77; }
+    platform::ColorMasks masks{};
+    platform::Surface front=platform::openScreen(&masks);
+    check(!platform::setWindowHeight(700),"invalid source height rejected");
+    for(i32 sourceWidth:{800,960,1060}) {
+#if HOMM3_WIDE_SCREEN
+        check(platform::setGraphicsWidthSetting(sourceWidth),"choose width");
+        takeMargin();
+#else
+        if(sourceWidth!=800) continue;
+#endif
+        check(width()==sourceWidth && height()==kHeight,"legacy source extents");
+        auto previous=platform::surfacePixels(front);
+        check(previous.width==sourceWidth&&previous.height==kHeight,"front surface legacy measurement");
+        for(const auto filter:{GraphicsFilter::Linear,GraphicsFilter::Fsr,GraphicsFilter::PixelArt,GraphicsFilter::Nearest}) {
+            check(platform::setGraphicsFilter(filter),"initial requested filter");
+            std::fill_n(screen(),width()*556,0xf800);
+            std::fill_n(screen()+width()*556,width()*(kHeight-556),0x07e0);
+            frame(renderer,gpu,false);
+            {
+                platform::GraphicsFilterPreview preview;
+                check(preview.active() && !platform::setWindowHeight(kBattleHeight),"active preview blocks height rebuild");
+                check(preview.cancel(),"preview cancel");
+            }
+            SDL_Event stale{};
+            stale.type=SDL_EVENT_MOUSE_BUTTON_DOWN; stale.button.windowID=SDL_GetWindowID(win);
+            stale.button.button=SDL_BUTTON_LEFT; stale.button.x=200; stale.button.y=200;
+            check(SDL_PushEvent(&stale),"old-geometry event queued");
+            check(platform::setWindowHeight(kBattleHeight),"enter battle height");
+            platform::InputEvent old{};
+            while(pollInput(old)) check(old.kind!=platform::inputLeftDown,"old-space press discarded");
+            check(width()==sourceWidth && !marginWaits(),"width unchanged and adoption deferred");
+            check(platform::graphicsFilter()==filter,"requested filter retained");
+            auto extended=platform::surfacePixels(front);
+            check(extended.width==sourceWidth&&extended.height==kBattleHeight&&extended.pitch==width()*2,"front measures actual extended canvas");
+            check(screen()[10*width()+10]==0xf800 && screen()[575*width()+10]==0x07e0,"top rows preserved at height switch");
+            check(screen()[632*width()+10]==0,"new rows initially blank");
+            std::fill_n(screen()+width()*kHeight,width()*(kBattleHeight-kHeight),0x001f);
+            frame(renderer,gpu,true);
+            eventAt(renderer,win,632);
+            bmpHeight(tmp.path+"/extended.bmp",kBattleHeight);
+            {
+                platform::GraphicsFilterPreview preview;
+                check(preview.active() && preview.preview(GraphicsFilter::Nearest),"live filter preview extended");
+                frame(renderer,gpu,true);
+                check(!platform::setWindowHeight(kHeight),"no height switch during preview");
+                check(preview.cancel(),"restore extended filter");
+            }
+            frame(renderer,gpu,true);
+#if HOMM3_WIDE_SCREEN
+            const i32 pendingWidth=sourceWidth==800?960:800;
+            check(platform::setGraphicsWidthSetting(pendingWidth),"stage width under combat");
+            takeMargin();
+            check(width()==sourceWidth && !marginWaits(),"width remains deferred throughout battle");
+#endif
+            check(platform::setWindowHeight(kHeight),"return legacy height");
+#if HOMM3_WIDE_SCREEN
+            check(marginWaits(),"pending width survives return");
+            check(platform::setGraphicsWidthSetting(sourceWidth),"reset test width preference");
+#endif
+            check(width()==sourceWidth && height()==kHeight && platform::pointerPosition().y<kHeight,"legacy dimensions and pointer clamp");
+            check(platform::surfacePixels(front).height==kHeight,"front remeasures legacy");
+            frame(renderer,gpu,false);
+        }
+        bmpHeight(tmp.path+"/legacy.bmp",kHeight);
+    }
+    platform::releaseSurface(front);
+    platform::host::shutdown();
+    std::puts("Battle canvas: repeated 600/664/600, source width, pixel readback, input, preview and BMP pass");
+}

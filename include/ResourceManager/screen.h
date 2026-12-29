@@ -30,6 +30,10 @@ inline i32 screenMargin()
     return platform::windowMargin();
 }
 
+// Real framebuffer height, 664 only during visible combat. Do not use it
+// for legacy board coordinates or dialog placement.
+inline i32 canvasHeight() { return platform::windowHeight(); }
+
 inline i32 canvasWidth()
 {
     return SCREEN_WIDTH + 2 * screenMargin();

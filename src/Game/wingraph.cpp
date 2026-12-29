@@ -25,6 +25,7 @@ platform::ColorMasks PixelFormat = { 0, 0, 0 };
 // Drawing and video playback share the front and back buffers.
 platform::Surface lpFrontBuffer = NULL;
 platform::Surface lpBackBuffer = NULL;
+static platform::Surface legacyBackBuffer = NULL;
 platform::Surface MouseSurface = NULL;
 platform::Surface SaveMouseSurface = NULL;
 platform::Surface MouseWorkSurface = NULL;
@@ -58,9 +59,8 @@ void SetPlayerPaletteColors(TPalette24& pal, i32 whichPlayer)
 }
 
 // Both bitmaps draw into the memory of the back buffer.
-static void MakeBackBuffer()
+static void ReferenceBackBuffer()
 {
-    lpBackBuffer = platform::createSurface(canvasWidth(), SCREEN_HEIGHT);
     const platform::SurfacePixels surface = platform::surfacePixels(lpBackBuffer);
     if (gpWindowManager->screenBitmap)
         gpWindowManager->screenBitmap->referenceScreen(surface.width, surface.height,
@@ -68,6 +68,36 @@ static void MakeBackBuffer()
                                                        screenMargin());
     InitWin.referenceScreen(surface.width, surface.height, surface.pitch, surface.pixels,
                             screenMargin());
+}
+
+static void MakeBackBuffer()
+{
+    lpBackBuffer = platform::createSurface(canvasWidth(), canvasHeight());
+    ReferenceBackBuffer();
+}
+
+bool SwitchBattleBackBuffer(bool extended)
+{
+    const i32 nextHeight = extended ? platform::kBattleCanvasHeight : SCREEN_HEIGHT;
+    if (canvasHeight() == nextHeight) return true;
+    if (!lpBackBuffer) return false;
+    platform::Surface next = legacyBackBuffer;
+    if (extended) {
+        if (legacyBackBuffer) return false;
+        try { next = platform::createSurface(canvasWidth(), nextHeight); }
+        catch (...) { return false; }
+        RECT picture{0,0,canvasWidth(),SCREEN_HEIGHT};
+        platform::blitSurface(next,picture,lpBackBuffer,picture);
+    } else if (!next) return false;
+    if (!platform::setWindowHeight(nextHeight)) {
+        if (extended) platform::releaseSurface(next);
+        return false;
+    }
+    if (extended) legacyBackBuffer = lpBackBuffer;
+    else { platform::releaseSurface(lpBackBuffer); legacyBackBuffer = NULL; }
+    lpBackBuffer = next;
+    ReferenceBackBuffer();
+    return true;
 }
 
 // The screen changed its width.
@@ -169,6 +199,8 @@ void CleanUpWinGraphics()
         return;
     platform::releaseSurface(lpFrontBuffer);
     platform::releaseSurface(lpBackBuffer);
+    if (legacyBackBuffer) platform::releaseSurface(legacyBackBuffer);
+    legacyBackBuffer = NULL;
     platform::releaseSurface(MouseSurface);
     platform::releaseSurface(SaveMouseSurface);
     platform::releaseSurface(MouseWorkSurface);

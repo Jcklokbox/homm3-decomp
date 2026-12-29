@@ -45,6 +45,7 @@ bool press(const Give& give);
 void release(const Give& give);
 // The mouse leads again.
 void leave();
+void resetCanvas(const Give& give);
 
 // A key-down or key-up on its way to the game. True when the focus took it.
 bool key(const ReplayAction& action, const Give& give);

@@ -13,10 +13,10 @@ import tempfile
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
     build = pathlib.Path(sys.argv[1]).resolve()
-    source = pathlib.Path(__file__).resolve().with_name("battle_range.cpp")
+    source = pathlib.Path(__file__).resolve().with_name(sys.argv[2] if len(sys.argv) == 3 else "battle_range.cpp")
     cache = (build / "CMakeCache.txt").read_text()
     ninja = next(line.split("=", 1)[1] for line in cache.splitlines()
                  if line.startswith("CMAKE_MAKE_PROGRAM:"))
@@ -56,7 +56,10 @@ def main():
                     del link[at]
                 break
         subprocess.run(link, cwd=build, check=True)
-        subprocess.run([binary], cwd=folder, check=True)
+        result = subprocess.run([binary], cwd=folder)
+        if result.returncode == 77:
+            raise SystemExit(77)
+        result.check_returncode()
 
 
 if __name__ == "__main__":

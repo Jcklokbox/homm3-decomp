@@ -296,6 +296,14 @@ void remove(Finger finger, bool clicks, std::uint64_t time, const Give& give)
 
 }
 
+void resetCanvas()
+{
+    g_held.clear();
+    g_scroller.stop([](const ReplayAction&){});
+    g_state = None();
+    g_wasAway = false;
+}
+
 void comeBackFromKeyboard()
 {
     g_wasAway = true;

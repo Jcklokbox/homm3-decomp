@@ -54,6 +54,7 @@ const std::string& folder()
 struct Picture {
     const u16* pixels;
     i32 pitch;  // in pixels
+    i32 height;
     const u16* row(i32 y) const { return pixels + y * pitch; }
 };
 
@@ -63,8 +64,9 @@ void writePicture(const std::string& path, const Picture& picture, const Picture
     std::FILE* file = std::fopen(path.c_str(), "wb");
     if (!file)
         return;
-    std::fprintf(file, "P6\n%d %d\n255\n", 2 * SCREEN_WIDTH, SCREEN_HEIGHT);
-    for (i32 y = 0; y < SCREEN_HEIGHT; ++y) {
+    const i32 rows = std::min(picture.height,reference.height);
+    std::fprintf(file, "P6\n%d %d\n255\n", 2 * SCREEN_WIDTH, rows);
+    for (i32 y = 0; y < rows; ++y) {
         u8 row[2 * SCREEN_WIDTH * 3];
         u8* out = row;
         const u16* lines[2] = { picture.row(y), reference.row(y) };
@@ -83,13 +85,13 @@ void writePicture(const std::string& path, const Picture& picture, const Picture
 Picture playersScreen()
 {
     return { platform::window::screen() + platform::windowMargin(),
-             platform::window::screenPitch() / 2 };
+             platform::window::screenPitch() / 2, canvasHeight() };
 }
 
 Picture gamesBuffer()
 {
     Bitmap16Bit* buffer = gpWindowManager->screenBitmap;
-    return { buffer->GetMap(), buffer->GetPitch() / 2 };
+    return { buffer->GetMap(), buffer->GetPitch() / 2, buffer->GetHeight() };
 }
 
 void compare(const char* where, const SLimitData& area, const Picture& picture,
@@ -98,7 +100,7 @@ void compare(const char* where, const SLimitData& area, const Picture& picture,
 // The buffer as the display shows it, behind a large window too.
 void compareShown(const char* where, const SLimitData& area)
 {
-    const RECT all = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
+    const RECT all = { 0, 0, SCREEN_WIDTH, canvasHeight() };
     const BackdropInBuffer backdrop(all);
     compare(where, area, playersScreen(), gamesBuffer(), true);
 }
@@ -108,8 +110,8 @@ typedef std::vector<u16> Saved;
 Saved save(const Picture& picture)
 {
     Saved copy;
-    copy.reserve(SCREEN_WIDTH * SCREEN_HEIGHT);
-    for (i32 y = 0; y < SCREEN_HEIGHT; ++y)
+    copy.reserve(SCREEN_WIDTH * picture.height);
+    for (i32 y = 0; y < picture.height; ++y)
         copy.insert(copy.end(), picture.row(y), picture.row(y) + SCREEN_WIDTH);
     return copy;
 }
@@ -117,11 +119,11 @@ Saved save(const Picture& picture)
 void putBack(const Saved& copy)
 {
     Bitmap16Bit* buffer = gpWindowManager->screenBitmap;
-    for (i32 y = 0; y < SCREEN_HEIGHT; ++y)
+    for (i32 y = 0; y < std::min(buffer->GetHeight(),static_cast<i32>(copy.size()/SCREEN_WIDTH)); ++y)
         std::memcpy(buffer->GetMap(0, y), &copy[y * SCREEN_WIDTH], SCREEN_WIDTH * 2);
 }
 
-Picture view(const Saved& copy) { return { copy.data(), SCREEN_WIDTH }; }
+Picture view(const Saved& copy) { return { copy.data(), SCREEN_WIDTH, static_cast<i32>(copy.size()/SCREEN_WIDTH) }; }
 
 std::FILE* reportFile()
 {
@@ -391,11 +393,11 @@ void combatScreen(const char* where, army* flier, i32 x, i32 y)
     // A new line of the chat waits for the next frame.
     if (chatMan.ChatChanged())
         return;
-    static Bitmap16Bit reference(SCREEN_WIDTH, SCREEN_HEIGHT);
+    Bitmap16Bit reference(SCREEN_WIDTH, canvasHeight());
     KeepChat chat;
     gpCombatManager->DrawReference(&reference, flier, x, y);
     compare(where, combatManager::CombatAreaLimits, playersScreen(),
-            { reference.GetMap(), reference.GetPitch() / 2 }, true);
+            { reference.GetMap(), reference.GetPitch() / 2, reference.GetHeight() }, true);
 }
 
 void buffer(const char* where, bool battlefield)
@@ -403,7 +405,7 @@ void buffer(const char* where, bool battlefield)
     if (folder().empty() || gpWindowManager->isWaitingForFadeIn)
         return;
     compareShown((std::string("buffer: ") + where).c_str(),
-                 battlefield ? combatManager::CombatAreaLimits : heroWindowManager::ScreenLimits);
+                 battlefield ? combatManager::CombatAreaLimits : SLimitData(0,0,SCREEN_WIDTH-1,canvasHeight()-1));
 }
 
 void shown()
@@ -411,7 +413,7 @@ void shown()
     if (folder().empty())
         return;
     g_shown = true;
-    draw_probe::watch(gpWindowManager->screenBitmap->GetMap(), SCREEN_WIDTH, SCREEN_HEIGHT,
+    draw_probe::watch(gpWindowManager->screenBitmap->GetMap(), SCREEN_WIDTH, canvasHeight(),
                       seeThroughTwice);
     draw_probe::shown();
 }
@@ -453,7 +455,7 @@ void idle()
         g_shown = false;
     else if (clip && window && !VideoNeedsUpdate()) {
         g_shown = false;
-        compareShown(("clip: " + className(*window)).c_str(), heroWindowManager::ScreenLimits);
+        compareShown(("clip: " + className(*window)).c_str(), SLimitData(0,0,SCREEN_WIDTH-1,canvasHeight()-1));
     }
     if (clip || clipShown)
         return;
@@ -465,7 +467,7 @@ void idle()
     if (chatMan.ChatChanged()
         && (isMapWindow(window) || name == "TCombatWindow" || name == "TSwapWindow"))
         return;
-    SLimitData area = heroWindowManager::ScreenLimits;
+    SLimitData area = SLimitData(0,0,SCREEN_WIDTH-1,canvasHeight()-1);
     // The hint in the map's status line is written over the finished
     // window, and stays on the screen when the window is drawn again.
     const bool overMap = gpAdvManager && gpExec->currentManager == gpAdvManager;
@@ -475,7 +477,7 @@ void idle()
     }
     compareShown(("screen: " + name).c_str(), area);
     if (!isMapWindow(window))
-        area = heroWindowManager::ScreenLimits;
+        area = SLimitData(0,0,SCREEN_WIDTH-1,canvasHeight()-1);
 
     if (name == "TCombatWindow")
         combatScreen("battlefield");

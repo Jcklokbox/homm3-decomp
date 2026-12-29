@@ -466,6 +466,17 @@ bool dropOldFrame()
     return true;
 }
 
+void resetCanvas(const Give& give)
+{
+    release(give);
+    g_pressedBy.clear();
+    g_describes = false;
+    g_fingerPresses = g_withFinger = false;
+    drawnPointer.held = false;
+    focusLeads = false;
+    g_frame = {};
+}
+
 bool hasFrame()
 {
     return g_frame.shown;
@@ -482,7 +493,7 @@ void drawFrame(std::vector<std::uint16_t>& picture)
     const i32 kRed = 31, kGreen = 59, kBlue = 18;  // as 5, 6 and 5 bits
     const i32 right = g_frame.x + g_frame.width;
     const i32 bottom = g_frame.y + g_frame.height;
-    for (i32 y = std::max(g_frame.y - kReach, 0); y < std::min(bottom + kReach, window::kHeight); ++y) {
+    for (i32 y = std::max(g_frame.y - kReach, 0); y < std::min(bottom + kReach, window::height()); ++y) {
         for (i32 x = std::max(g_frame.x - kReach, -window::margin()); x < std::min(right + kReach, window::kGameWidth + window::margin()); ++x) {
             const i32 dx = std::max({ g_frame.x - x, x - right + 1, 0 });
             const i32 dy = std::max({ g_frame.y - y, y - bottom + 1, 0 });

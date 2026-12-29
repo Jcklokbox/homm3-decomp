@@ -1,6 +1,7 @@
 #include "text.h"
 
 #include "combatwindow.h"
+#include "queuecard.h"
 
 #include "bitmap16.h"
 #include "border.h"
@@ -142,7 +143,7 @@ public:
 };
 
 TCombatWindow::TCombatWindow(bool do_placement)
-    : heroWindow(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+    : heroWindow(0, 0, SCREEN_WIDTH, canvasHeight(),
                  BACKDROP)
 {
     g_combatWindow = this;
@@ -158,13 +159,15 @@ TCombatWindow::TCombatWindow(bool do_placement)
         75, 100, 520, 440, NULL,
         "medfont.fnt",
         font::CHAT, COMBAT_CHAT_TEXT_ID, font::BOTTOM_JUSTIFIED);
+    const auto bar=queuecard::layout(height>SCREEN_HEIGHT);
     m_chatEdit = new CCombatChatEdit(
-        214, 563, 400, 32, CHAT_LINE_LIMIT,
+        bar.log.x,bar.log.y,bar.log.width,bar.log.height,CHAT_LINE_LIMIT,
         "",
         "smalfont.fnt",
         font::WHITE, font::LEFT_JUSTIFIED,
         "cRollovr.pcx",
         0, 2, widget::TEXT_ENTRY_WIDGET, textEntryWidget::READ_TYPE_INSET, 3, 0);
+    if (bar.extended) m_chatEdit->SetFittedBackground(3,3);
     Widgets.push_back(m_chatEdit);
     Widgets.push_back(m_chatWidget);
 
@@ -403,6 +406,26 @@ i32 TCombatWindow::scroll_down(message& msg)
     return 0;
 }
 
+i32 TCombatWindow::queue_previous(message& msg)
+{
+    if (msg.codeX==widget::WIDGET_DESELECT && !(msg.qualifier&MESSAGE_MODIFIER_RIGHT)) {
+        auto* window=static_cast<TCombatWindow*>(msg.window);
+        if (window->m_controlSubWindow) window->m_controlSubWindow->PageQueue(-1);
+        return 1;
+    }
+    return 0;
+}
+
+i32 TCombatWindow::queue_next(message& msg)
+{
+    if (msg.codeX==widget::WIDGET_DESELECT && !(msg.qualifier&MESSAGE_MODIFIER_RIGHT)) {
+        auto* window=static_cast<TCombatWindow*>(msg.window);
+        if (window->m_controlSubWindow) window->m_controlSubWindow->PageQueue(1);
+        return 1;
+    }
+    return 0;
+}
+
 void TCombatWindow::combat_message(const char* new_text,
                                    bool keep, bool priority)
 {
@@ -543,7 +566,7 @@ void TCombatWindow::DrawQueue(bool update)
     if (update && !gpWindowManager->IsTopWindow(this))
         return;
     const bool chat=m_queueChatActive || (m_chatEdit && m_chatEdit->focus);
-    const bool show=QueueEnabled() && !chat && !m_queuePriority && !m_queueTargeting
+    const bool show=QueueEnabled() && (height>SCREEN_HEIGHT || (!chat && !m_queuePriority && !m_queueTargeting))
         && !gpCombatManager->InPlacementPhase && !gpCombatManager->bBattleOver;
     m_controlSubWindow->RefreshQueue(show,!chat,update);
 }
@@ -557,7 +580,7 @@ void TCombatWindow::SetQueueTargeting(bool active)
 
 const army* TCombatWindow::QueueArmyAt(i32 x,i32 y) const
 {
-    if (!m_controlSubWindow || !QueueEnabled() || m_queueChatActive || m_queueTargeting
+    if (!m_controlSubWindow || !QueueEnabled() || (m_queueChatActive || (m_chatEdit && m_chatEdit->focus) || m_queueTargeting)
         || !gpWindowManager->IsTopWindow(this))
         return nullptr;
     return m_controlSubWindow->QueueArmyAt(x,y);

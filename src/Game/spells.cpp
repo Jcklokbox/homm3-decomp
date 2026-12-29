@@ -3852,10 +3852,12 @@ void combatManager::Earthquake(i32 level)
             for (i32 step = 0; step < EARTHQUAKE_FRAMES; step++) {
                 u32 iDelayTil = GameTime::Get() + FRAME_PERIOD;
                 PollSound();
-                SaveScreenPostGrid->Draw(0, 0, SaveScreenPostGrid->GetWidth(), SaveScreenPostGrid->GetHeight(),
-                                 gpWindowManager->screenBitmap,
-                                 iOff[step][0],
-                                 iOff[step][1], false);
+                // Shake only the battlefield. Neither the status bar nor
+                // the new, independently drawn turn queue belongs to it.
+                Bitmap16Bit* screen=gpWindowManager->screenBitmap;
+                SaveScreenPostGrid->Draw(0,0,SCREEN_WIDTH,COMBAT_AREA_HEIGHT,
+                    screen->GetMap(0,0),iOff[step][0],iOff[step][1],
+                    SCREEN_WIDTH,COMBAT_AREA_HEIGHT,screen->GetPitch(),false);
                 UpdateCombatArea();
                 GameTime::DelayTil(iDelayTil);
             }

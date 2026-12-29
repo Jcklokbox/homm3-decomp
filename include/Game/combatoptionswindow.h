@@ -2,12 +2,12 @@
 #define HOMM3_COMBATOPTIONSWINDOW_H
 
 #include "fixed_ints.h"
-#include "window.h"
+#include "dialogbox.h"
 
 struct message;
 class textWidget;
 
-class TCombatOptionsWindow : public heroWindow {
+class TCombatOptionsWindow : public TDialogBox {
 public:
     TCombatOptionsWindow();
     virtual ~TCombatOptionsWindow();

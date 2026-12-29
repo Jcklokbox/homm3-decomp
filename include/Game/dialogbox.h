@@ -17,7 +17,7 @@ public:
     };
 
     TDialogBox(i32 winX, i32 winY, i32 winWidth, i32 winHeight,
-               u32 winType);
+               u32 winType, i32 firstSkinId = 200);
     TDialogBox(u32 winType);
     virtual ~TDialogBox();
 
@@ -25,6 +25,8 @@ public:
     i32 endID;
     virtual bool Setup(i32 winX, i32 winY,
                                 i32 winWidth, i32 winHeight);
+private:
+    bool SetupSkin(i32 winX, i32 winY, i32 winWidth, i32 winHeight, i32 firstSkinId);
 };
 
 class CTextDialog : public TDialogBox {

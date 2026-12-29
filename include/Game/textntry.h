@@ -35,6 +35,7 @@ public:
     void SetupDisplayString(const char* cCore, u16 inCursorIndex);
     // For a widget that moved to the left by half of what it grew.
     void SetBackground(const char* back, i32 wider);
+    void SetFittedBackground(i32 edgeX,i32 edgeY) { m_backgroundEdgeX=edgeX; m_backgroundEdgeY=edgeY; }
     Bitmap816* textBack;
     CTextEntrySave* saveBack;
     u16 cursorIndex; // insertion point in Text
@@ -68,6 +69,7 @@ public:
     virtual void SetAutoDraw(bool b);
 
 protected:
+    i32 m_backgroundEdgeX=-1,m_backgroundEdgeY=-1;
     bool autoDraw;  // gates SetFocus's redraw
 
     virtual void SaveBackground() const;

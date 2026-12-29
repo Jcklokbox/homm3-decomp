@@ -625,6 +625,7 @@ private:
     // already started their turn and checked morale.
     bool in_second_phase;
     bool m_turnQueueCurrentKnown = false;
+    i32 m_turnQueueRound = 0; // presentation-only: tactics is not a combat round
 
     // Defending hero's skills and mana before applying town bonuses.
     i32 OriginalAttackSkill;
@@ -1181,6 +1182,8 @@ public:
                      bool is_surrounded);
     bool NextArmy(bool checking_for_bad_morale);
     std::vector<const army*> BuildTurnQueue() const;
+    std::vector<const army*> BuildNextRoundQueue() const;
+    i32 BattleQueueNextRoundNumber() const { return m_turnQueueRound + 1; }
     bool IsTurnQueueCurrent(const army* stack) const;
     void SetNextArmy(ECombatSide group, i32 index);
 

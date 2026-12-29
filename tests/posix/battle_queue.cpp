@@ -1,5 +1,6 @@
 // Asset-free parity against the original deterministic NextArmy selector.
 #include "Game/battlequeue.h"
+#include "Game/queuecard.h"
 
 #include <array>
 #include <cstdio>
@@ -130,9 +131,127 @@ void queues()
     }
     std::puts("Battle remaining-round forecast parity: 5000 seeded states");
 }
+namespace qc=queuecard;
+bool inside(qc::Rect a,qc::Rect b)
+{
+    return a.width>0 && a.height>0 && a.x>=b.x && a.y>=b.y &&
+           a.x+a.width<=b.x+b.width && a.y+a.height<=b.y+b.height;
+}
+bool overlap(qc::Rect a,qc::Rect b)
+{
+    return a.x<b.x+b.width && b.x<a.x+a.width && a.y<b.y+b.height && b.y<a.y+a.height;
+}
+void cardGeometry()
+{
+    unsigned cases=0;
+    for (bool extended:{false,true}) {
+        const auto layout=qc::layout(extended);
+        check(layout.bar.x==0 && layout.bar.y==556 && layout.bar.width==800 &&
+              layout.bar.height==(extended?108:44),"battlefield y0..555 unchanged; explicit 600/664 control band");
+        std::vector<qc::Rect> regions{layout.surrender,layout.retreat,layout.options,layout.autoCombat,
+            layout.cast,layout.wait,layout.defend,layout.logUp,layout.logDown,layout.queue};
+        if(extended) {regions.push_back(layout.log);regions.push_back(layout.queueUp);regions.push_back(layout.queueDown);}
+        else check(layout.queue.x==layout.log.x && layout.queue.y==layout.log.y &&
+                   layout.queue.width==layout.log.width && layout.queue.height==layout.log.height,
+                   "legacy compact fallback deliberately shares queue/log area");
+        for(size_t i=0;i<regions.size();++i) {
+            check(inside(regions[i],layout.bar),"native button, log, queue and arrows inside bottom band");
+            for(size_t j=i+1;j<regions.size();++j) check(!overlap(regions[i],regions[j]),"control/log/card regions disjoint");
+        }
+        if(extended) check(layout.queue.y+layout.queue.height<=layout.log.y && layout.log.y>=600,
+                           "extended queue and separate log are truly distinct, lower log accepts y>=600");
+        check(inside(layout.placementNext,layout.bar) && inside(layout.placementEnd,layout.bar) &&
+              !overlap(layout.placementNext,layout.placementEnd),"placement alternative controls remain in band");
+        for(int canvas:{800,960,1060}) {
+            const int margin=(canvas-800)/2;
+            for(auto r:regions) {
+                r.x+=margin;
+                check(inside(r,{0,0,canvas,extended?664:600}),"wide physical hit regions remain within canvas");
+            }
+        }
+        for (int entries=0;entries<=60;++entries) for(int page=-2;page<=65;++page) {
+            const auto cards=qc::cards(extended,entries,page);
+            check(cards.count>=0 && cards.count<=qc::maxSlots(extended) &&
+                  cards.start>=0 && cards.start+cards.count<=entries,"page clamping and count bounds");
+            if(cards.count==0) {
+                check(qc::slotAt(cards,layout.queue.x,layout.queue.y)==-1,"empty queue never owns pointer");
+                continue;
+            }
+            const auto first=cards.card(0), last=cards.card(cards.count-1);
+            check(first.x-layout.queue.x>=0 && layout.queue.x+layout.queue.width-last.x-last.width>=0 &&
+                  std::abs((first.x-layout.queue.x)-(layout.queue.x+layout.queue.width-last.x-last.width))<=1,
+                  "sparse and full pages balanced within actual queue region");
+            for(int slot=0;slot<cards.count;++slot) {
+                const auto card=cards.card(slot),portrait=cards.portrait(slot), flag=cards.flagBox(slot),
+                    number=cards.countBox(slot,true),neutralNumber=cards.countBox(slot,false);
+                check(inside(card,layout.queue) && inside(portrait,card) && inside(flag,card) &&
+                      inside(number,card) && inside(neutralNumber,card),"card all visual parts within card/queue clip");
+                check(!overlap(portrait,number) && !overlap(portrait,neutralNumber) &&
+                      !overlap(portrait,flag) && !overlap(flag,number),
+                      "portrait, quantity and actual flag never paint over each other");
+                const auto fixedFit=qc::fit({0,0,32,32},portrait);
+                check(inside(fixedFit,portrait) && fixedFit.width==fixedFit.height && fixedFit.width<=32,
+                      "native 32x32 portrait keeps aspect, full canvas fits without cropping/upscaling");
+                if(extended) check(fixedFit.width==32,"extended primary retains full native 32px creature image");
+                check(qc::slotAt(cards,card.x,card.y)==slot &&
+                      qc::slotAt(cards,card.x+card.width-1,card.y+card.height-1)==slot &&
+                      qc::slotAt(cards,card.x+card.width,card.y)==-1 &&
+                      qc::slotAt(cards,card.x,card.y+card.height)==-1,
+                      "card hitboxes include whole visual frame, not gap/outer edge");
+                if(slot>0) check(!overlap(cards.card(slot-1),card),"neighbor cards never overlap");
+            }
+            ++cases;
+        }
+    }
+    for(int w:{1,16,32,65,110}) for(int h:{1,15,32,70,120}) {
+        const qc::Rect box{9,11,31,37};
+        const auto fitted=qc::fit({3,4,w,h},box);
+        check(inside(fitted,box) && fitted.width<=w && fitted.height<=h,"arbitrary cropped-source fits without enlargement");
+        check(std::abs(fitted.width* h - fitted.height*w)<=std::max(w,h),"aspect fit differs by at most integer pixel rounding");
+        check(std::abs((fitted.x-box.x)-(box.x+box.width-fitted.x-fitted.width))<=1 &&
+              std::abs((fitted.y-box.y)-(box.y+box.height-fitted.y-fitted.height))<=1,
+              "fitted portrait centered without clipping");
+    }
+    std::printf("Battle queue card geometry: %u nonempty page states, both heights and 3 widths\n",cases);
+}
+void nextRoundProjection()
+{
+    using battlequeue::RoundEffects;
+    Unit base=basic(0,0,12); base.done=base.waiting=base.reset=base.morale=true;
+    for(bool siege:{false,true}) for(int prayer:{0,3}) for(int haste:{0,5})
+        for(bool slow:{false,true}) for(int blind:{-1,0,1,2})
+            for(int stone:{-1,0,1,2}) for(int paralysis:{-1,0,1,2}) for(int vanish:{-1,0,1,2,3}) {
+                base.siege=siege;
+                const RoundEffects e{12,prayer,haste,slow,0.5f,blind,stone,paralysis,vanish};
+                const auto result=battlequeue::projectNextRound(base,e);
+                const int raw=siege?12:12-prayer-haste;
+                const int expectedSpeed=slow?(siege?0:std::max(1,raw/2)):raw;
+                check(result.speed==expectedSpeed && result.incapacitated==((blind!=0&&blind!=1)||(stone!=0&&stone!=1)||(paralysis!=0&&paralysis!=1)) &&
+                      result.dead==(vanish==0||vanish==1) && !result.done && !result.waiting && !result.reset && !result.morale,
+                      "next-round projection of expiry, slow, incapacitation, vanish and reset flags");
+            }
+    // Use independent engine-like remaining round scan and choose-next rank
+    // to verify last side carry, reverse wait speed and catapult normalization.
+    std::vector<Unit> state{basic(0,0,3),basic(0,1,7),basic(1,0,7),basic(1,1,4)};
+    state[0].catapult=true; state[1].waiting=true; state[3].waiting=true;
+    auto projected=state;
+    for(auto& u:projected) { u.waiting=false;u.done=false;u.morale=false; }
+    for(bool wait:{false,true}) for(int last:{0,1}) for(int current:{-1,0,1}) {
+        const auto remain=reference(state,wait,last,current);
+        int nextLast=last;
+        if(!remain.empty()) {
+            const auto tail=remain.back(); nextLast=tail[0];
+            if(tail[0]==0 && tail[1]==0) nextLast=1;
+        } else if(last==0 && current==0) nextLast=1;
+        check(ids(battlequeue::forecastNextRound(state,projected,wait,last,current))==
+              reference(projected,false,nextLast,-1),"next-round order uses previous real round final tie side");
+    }
+    std::puts("Battle next-round spell expiry and tie carry projection passed");
+}
+
 }
 
 int main()
 {
-    priorityParity(); queues();
+    priorityParity(); queues(); cardGeometry(); nextRoundProjection();
 }

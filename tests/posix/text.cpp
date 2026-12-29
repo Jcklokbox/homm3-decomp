@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,9 @@
 #include "cspriteframe.h"
 #include "Game/graphicsoptions.h"
 #include "Game/nativeskin.h"
+#include "Game/nativebitmap.h"
+#include "Game/combatoptionslayout.h"
+#include "Game/queuecard.h"
 #include "charset.h"
 #include "codepage.h"
 #include "font.h"
@@ -318,6 +322,300 @@ void nativeSkinPixels()
     }
 }
 
+// Reproduce V10's two compositing failures using only invented pixels and
+// the real game Bitmap816 / CSpriteFrame renderer. This is intentionally
+// not a reconstruction of retail PCX/DEF artwork.
+void oldCombatRenderingFailure()
+{
+    constexpr int w=481,oldHeight=431,newHeight=531;
+    constexpr u16 brown=0x4a45,red=0xb800,portraitColor=0x07e0,guard=0xffff;
+    TPalette16 palette;
+    for (auto& c:palette.Palette) c=guard;
+    palette.Palette[10]=brown; palette.Palette[11]=red; palette.Palette[12]=portraitColor;
+    std::vector<u8> panel(w*oldHeight,10);
+    // The authorized screenshot shows saturated red in the old bottom-band
+    // source repeated into the extended content; use red sentinel pixels
+    // rather than copying that protected artwork.
+    std::fill(panel.begin()+w*410,panel.end(),11);
+    Bitmap816 oldPanel("fixture.pcx",w,oldHeight,panel.data(),palette,panel.size());
+    Bitmap16Bit oldScreen(w,newHeight);
+    oldScreen.FillRect(0,0,w,newHeight,guard);
+    oldPanel.Draw(0,0,w,410,&oldScreen,0,0,false);
+    check(nativeskin::forEachSlice({0,410,w,21},{0,410,w,121},0,8,
+        [&](nativeskin::Rect src,nativeskin::Rect dst){
+            oldPanel.Draw(src.x,src.y,src.width,src.height,&oldScreen,dst.x,dst.y,false);
+        }),"V10 actual fitted footer plan renders");
+    check(*oldScreen.GetMap(240,200)==brown && *oldScreen.GetMap(240,488)==red,
+          "V10 footer fitting reproduces red interior behind new controls");
+
+    // A 32x32 icon and 12px count band cannot both occupy the original
+    // 32-high log. Draw the old portrait and count in the old order.
+    std::vector<u8> pixels(32*32,12);
+    CSpriteFrame portrait("fixture.def",32,32,pixels.data(),pixels.size());
+    portrait.Encode(eEncodeGeneralRLE);
+    Bitmap16Bit card(34,34);
+    card.FillRect(0,0,34,34,guard);
+    portrait.DrawInterface(0,0,32,32,card.GetMap(),0,0,34,34,card.GetPitch(),palette,false);
+    card.FillRect(1,32-12,30,11,red);
+    int erased=0;
+    for (int y=0;y<32;++y) for(int x=0;x<32;++x)
+        erased+=*card.GetMap(x,y)!=portraitColor;
+    check(erased==330,"V10 quantity band overwrites 330 actual portrait pixels with synthetic 11px count font");
+}
+
+// Exercise the new stock-component copy and full native fitted log bitmap
+// paths with real indexed bitmap decoding. Source colors are synthetic
+// sentinels (brown-like interior, red-like old border), not retail art.
+void newCombatPanelPixels()
+{
+    namespace c=combatoptionslayout;
+    constexpr u16 red=0xb800,leather=0x4a45,guard=0xffff;
+    TPalette16 palette;
+    for(int i=0;i<256;++i) palette.Palette[i]=static_cast<u16>(0x2800+i*3);
+    palette.Palette[10]=red; palette.Palette[11]=leather;
+    std::vector<u8> source(c::sourceWidth*c::sourceHeight,10);
+    for(int y=16;y<410;++y) for(int x=20;x<c::sourceWidth-20;++x)
+        source[y*c::sourceWidth+x]=static_cast<u8>(20+(x*3+y*17)%200);
+    Bitmap816 original("synthetic.pcx",c::sourceWidth,c::sourceHeight,source.data(),palette,source.size());
+    std::vector<u8> tile(256*256,11);
+    Bitmap816 backdrop("tile.pcx",256,256,tile.data(),palette,tile.size());
+    Bitmap16Bit screen(c::width,c::height);
+    screen.FillRect(0,0,c::width,c::height,guard);
+    for(int y=0;y<c::height;y+=256) for(int x=0;x<c::width;x+=256)
+        backdrop.Draw(0,0,256,256,&screen,x,y,false);
+    for(const auto& panel:c::panels) {
+        auto src=panel.source,dst=panel.target;
+        check(nativeskin::forEachSlice({src.x,src.y,src.width,src.height},
+            {dst.x,dst.y,dst.width,dst.height},panel.edgeX,0,
+            [&](nativeskin::Rect a,nativeskin::Rect b){
+                original.Draw(a.x,a.y,a.width,a.height,&screen,b.x,b.y,false);
+            }),"new inset panels use actual native indexed raster and horizontal fit");
+        check(*screen.GetMap(dst.x,dst.y)==palette.Palette[source[src.y*c::sourceWidth+src.x]] &&
+              *screen.GetMap(dst.x+dst.width-1,dst.y+dst.height-1)==
+              palette.Palette[source[(src.y+src.height-1)*c::sourceWidth+src.x+src.width-1]],
+              "inset source corner pixels preserved at target bounds");
+    }
+    for(int y=16;y<c::height-10;++y) for(int x=16;x<c::width-16;++x)
+        check(*screen.GetMap(x,y)!=red && *screen.GetMap(x,y)!=guard,"new native panel content never samples red outer border");
+    for(int i=0;i<c::actionCount;++i) {
+        auto r=c::action(i);
+        check(*screen.GetMap(r.x+r.width/2,r.y+r.height/2)==leather,"workflow row rests on actual native-style leather tile");
+    }
+    // Log backdrop expands from the native 400x32 PCX to the extended log
+    // using production drawFittedNativeBitmap, without resampling its bevel.
+    constexpr int sw=400,sh=32;
+    std::vector<u8> log(sw*sh,11);
+    for(int y=0;y<sh;++y) for(int x=0;x<sw;++x)
+        if(x<2||x>=sw-2||y<2||y>=sh-2) log[y*sw+x]=static_cast<u8>(20+(x+y)%200);
+    Bitmap816 logBitmap("log.pcx",sw,sh,log.data(),palette,log.size());
+    const auto logRect=queuecard::layout(true).log;
+    Bitmap16Bit battlefield(800,664);
+    battlefield.FillRect(0,0,800,664,guard);
+    drawFittedNativeBitmap(&logBitmap,&battlefield,{logRect.x,logRect.y,logRect.width,logRect.height},2,2);
+    for(int y=0;y<664;++y) for(int x=0;x<800;++x)
+        check(logRect.contains(x,y)?*battlefield.GetMap(x,y)!=guard:*battlefield.GetMap(x,y)==guard,
+              "actual fitted log draw does not overwrite board, queue or other controls");
+    check(*battlefield.GetMap(logRect.x,logRect.y)==palette.Palette[log.front()] &&
+          *battlefield.GetMap(logRect.x+logRect.width-1,logRect.y+logRect.height-1)==palette.Palette[log.back()],
+          "native fitted log preserves actual source corner colors");
+}
+
+// Real native sprite RLE raster first; independent floating overlap oracle
+// verifies the exact production RGB565 alpha-area downsample on top of a
+// synthetic patterned card background. Black and white are legitimate
+// opaque palette colors, not magic transparency values.
+void newQueuePortraitPixels()
+{
+    namespace qc=queuecard;
+    constexpr int sw=65,sh=47;
+    constexpr u16 guard=0x7bef;
+    TPalette16 palette;
+    for(auto& c:palette.Palette) c=0;
+    palette.Palette[10]=0x0000;palette.Palette[11]=0xffff;
+    palette.Palette[12]=0xf800;palette.Palette[13]=0x07e0;palette.Palette[14]=0x001f;
+    std::vector<u8> source(sw*sh);
+    for(int y=0;y<sh;++y) for(int x=0;x<sw;++x) {
+        if((x+y)%5==0 || x<3 || y<3 || x>=sw-2 || y>=sh-2) continue;
+        source[y*sw+x]=static_cast<u8>(10+(x*7+y*11)%5);
+    }
+    CSpriteFrame sprite("queuefixture.def",sw,sh,source.data(),source.size());
+    sprite.Encode(eEncodeGeneralRLE);
+    Bitmap16Bit black(sw,sh),white(sw,sh);
+    black.FillRect(0,0,sw,sh,0);white.FillRect(0,0,sw,sh,0xffff);
+    sprite.DrawInterface(0,0,sw,sh,black.GetMap(),0,0,sw,sh,black.GetPitch(),palette,false);
+    sprite.DrawInterface(0,0,sw,sh,white.GetMap(),0,0,sw,sh,white.GetPitch(),palette,false);
+    for(int y=0;y<sh;++y) for(int x=0;x<sw;++x) {
+        const bool opaque=*black.GetMap(x,y)==*white.GetMap(x,y);
+        check(opaque==(source[y*sw+x]!=0),"actual RLE native transparency distinguished even for opaque black/white");
+        if(opaque) check(*black.GetMap(x,y)==palette.Palette[source[y*sw+x]],"native palette resolved accurately");
+    }
+    auto background=[](int x,int y)->u16 { return ((x+y)%2)?0x4a45:0x5aa6; };
+    for(bool extended:{false,true}) {
+        const auto cards=qc::cards(extended,extended?14:6,0);
+        const auto card=cards.card(0),portrait=cards.portrait(0),number=cards.countBox(0,true),flag=cards.flagBox(0);
+        const auto fitted=qc::fit({0,0,sw,sh},portrait);
+        Bitmap16Bit board(800,664);
+        board.FillRect(0,0,800,664,guard);
+        for(int y=card.y;y<card.y+card.height;++y) for(int x=card.x;x<card.x+card.width;++x)
+            *board.GetMap(x,y)=background(x,y);
+        qc::scaleCoverage(sw,sh,fitted,[&](int x,int y){
+            check(x>=0&&x<sw&&y>=0&&y<sh,"scale never reads outside actual native frame");
+            return qc::Pixel{*black.GetMap(x,y),*black.GetMap(x,y)==*white.GetMap(x,y)};
+        },[&](int x,int y){ return *board.GetMap(x,y); },[&](int x,int y,u16 pixel){
+            check(fitted.contains(x,y)&&portrait.contains(x,y)&&!number.contains(x,y)&&!flag.contains(x,y),
+                  "actual resized portrait never overwrites independent quantity/flag");
+            *board.GetMap(x,y)=pixel;
+        });
+        int painted=0;
+        for(int y=0;y<664;++y) for(int x=0;x<800;++x) {
+            const u16 actual=*board.GetMap(x,y);
+            if(!fitted.contains(x,y)) {
+                check(actual==(card.contains(x,y)?background(x,y):guard),"board, adjacent cards, count and flag pixels unchanged");
+                continue;
+            }
+            const double L=double(x-fitted.x)*sw/fitted.width,R=double(x-fitted.x+1)*sw/fitted.width;
+            const double T=double(y-fitted.y)*sh/fitted.height,B=double(y-fitted.y+1)*sh/fitted.height;
+            double rr=0,gg=0,bb=0;
+            for(int sy=int(std::floor(T));sy<int(std::ceil(B));++sy)
+                for(int sx=int(std::floor(L));sx<int(std::ceil(R));++sx) {
+                    if(sx<0||sx>=sw||sy<0||sy>=sh) continue;
+                    const double wgt=std::max(0.0,std::min(R,double(sx+1))-std::max(L,double(sx))) *
+                        std::max(0.0,std::min(B,double(sy+1))-std::max(T,double(sy)));
+                    const u8 p=source[sy*sw+sx];
+                    const u16 col=p?palette.Palette[p]:background(x,y);
+                    rr+=(col>>11)*wgt;gg+=((col>>5)&63)*wgt;bb+=(col&31)*wgt;
+                }
+            const double area=(R-L)*(B-T);
+            const u16 expected=static_cast<u16>((int(std::floor(rr/area+0.500000001))<<11)|
+                (int(std::floor(gg/area+0.500000001))<<5)|int(std::floor(bb/area+0.500000001)));
+            check(actual==expected,"native sprite RGB565 area and transparency match independent oracle");
+            if(actual!=background(x,y)) ++painted;
+        }
+        check(painted>0,"scaled actual sprite has visible non-background pixels in both layouts");
+    }
+}
+
+// Optional diagnostic images of the synthetic fixture exactly at production
+// layout coordinates. Not retail screenshots. Use the native pixel/skin/font
+// renderers, and invented shape/texture inputs to make collisions obvious.
+void combatDiagnostic()
+{
+    const char* folder=std::getenv("HOMM3_TEST_RENDER_DIR");
+    if(!folder||!*folder) return;
+    namespace qc=queuecard;
+    namespace c=combatoptionslayout;
+    auto save=[&](const char* name,Bitmap16Bit& image,int x,int y,int width,int height) {
+        std::string path=std::string(folder)+"/"+name;
+        FILE* file=std::fopen(path.c_str(),"wb");
+        if(!file) {check(false,"diagnostic output file opens");return;}
+        std::fprintf(file,"P6\n%d %d\n255\n",width,height);
+        for(int row=y;row<y+height;++row) for(int col=x;col<x+width;++col) {
+            const u16 p=*image.GetMap(col,row);
+            const u8 rgb[3]={static_cast<u8>((p>>11)*255/31),static_cast<u8>(((p>>5)&63)*255/63),static_cast<u8>((p&31)*255/31)};
+            std::fwrite(rgb,1,3,file);
+        }
+        std::fclose(file);
+    };
+    // Simple, invented 3x5 glyph patterns rendered by the actual font engine.
+    // Uppercase letters and numbers only; no proprietary font data.
+    constexpr const char* glyphs[]={
+        "111101101101111","010110010010111","111001111100111","111001111001111","101101111001001",
+        "111100111001111","111100111101111","111001010010010","111101111101111","111101111001111",
+        "010101111101101","110101110101110","111100100100111","110101101101110","111100110100111",
+        "111100110100100","111100101101111","101101111101101","111010010010111","001001001101111",
+        "101101110101101","100100100100111","101111111101101","101111111111101","111101101101111",
+        "111101111100100","111101101111001","110101110101101","111100111001111","111010010010010",
+        "101101101101111","101101101101010","101101111111101","101101010101101","101101010010010","111001010100111"};
+    font::TFontSpec spec{};spec.height=7;
+    std::vector<u8> glyphData(256*5*7,0);
+    for(int ch=32;ch<127;++ch) {
+        spec.abc[ch].abcB=5;spec.abc[ch].abcC=1;spec.Offset[ch]=ch*35;
+        int index=ch>='0'&&ch<='9'?ch-'0':ch>='A'&&ch<='Z'?10+ch-'A':-1;
+        if(index<0) continue;
+        for(int y=0;y<5;++y) for(int x=0;x<3;++x)
+            if(glyphs[index][y*3+x]=='1') glyphData[ch*35+(y+1)*5+x+1]=255;
+    }
+    font diagnostic("fixture.fnt",spec,glyphData.size(),glyphData.data());
+    TPalette16 fontPalette;for(auto& p:fontPalette.Palette)p=0xffdf;
+    diagnostic.SetPalette(fontPalette);
+    CharacterSet::select(NULL);font::UseSmaller(NULL,NULL);
+    auto label=[&](Bitmap16Bit& image,qc::Rect r,const char* text) {
+        diagnostic.DrawBoundedString(text,&image,r.x,r.y,r.width,r.height,font::WHITE,
+            font::CENTER_JUSTIFIED|font::VERT_CENTER_JUSTIFIED);
+    };
+    TPalette16 palette;
+    for(int i=0;i<256;++i) palette.Palette[i]=static_cast<u16>(0x2900+i*3);
+    palette.Palette[10]=0x4a45;palette.Palette[11]=0x5aa6;palette.Palette[12]=0xbdf0;palette.Palette[13]=0x2104;
+    palette.Palette[14]=0xef18;palette.Palette[15]=0xf800;palette.Palette[16]=0x07e0;palette.Palette[17]=0x001f;
+    // A generic native-size indexed fixture skin with explicit bevel pixels.
+    std::vector<u8> skinPixels(108*16,10);
+    for(int y=0;y<16;++y) for(int x=0;x<108;++x) {
+        if(x<2||y<2||x>=106||y>=14) skinPixels[y*108+x]=12;
+        else if((x+y)%3==0) skinPixels[y*108+x]=11;
+    }
+    Bitmap816 skin("cardfixture.pcx",108,16,skinPixels.data(),palette,skinPixels.size());
+    auto box=[&](Bitmap16Bit& image,qc::Rect r,const char* text) {
+        drawFittedNativeBitmap(&skin,&image,{r.x,r.y,r.width,r.height},3,3);
+        label(image,r,text);
+    };
+    for(bool extended:{false,true}) {
+        const auto layout=qc::layout(extended);const int H=extended?664:600;
+        Bitmap16Bit battle(800,H);battle.FillRect(0,0,800,H,0x2104);
+        battle.FillRect(0,540,800,16,0x6328); // board sentinel strip, never altered by bar
+        drawFittedNativeBitmap(&skin,&battle,{layout.bar.x,layout.bar.y,layout.bar.width,layout.bar.height},3,3);
+        box(battle,layout.surrender,"S");box(battle,layout.retreat,"R");box(battle,layout.options,"O");
+        box(battle,layout.autoCombat,"A");box(battle,layout.cast,"C");box(battle,layout.wait,"W");box(battle,layout.defend,"D");
+        box(battle,layout.logUp,"U");box(battle,layout.logDown,"D");
+        if(extended) {box(battle,layout.log,"SYNTHETIC SEPARATE COMBAT LOG");box(battle,layout.queueUp,"U");box(battle,layout.queueDown,"D");}
+        const auto cards=qc::cards(extended,extended?14:6,0);
+        for(int i=0;i<cards.count;++i) {
+            const auto r=cards.card(i);
+            drawFittedNativeBitmap(&skin,&battle,{r.x,r.y,r.width,r.height},3,3);
+            if(i==0) battle.FrameRect(r.x,r.y,r.width,r.height,0xffe0);
+            if(extended&&i==7) {label(battle,r,"R 2");continue;}
+            const auto pane=cards.portrait(i),flag=cards.flagBox(i),count=cards.countBox(i,true);
+            const auto fitted=qc::fit({0,0,65,47},pane);
+            // Invented colored polygon-like silhouette on transparent canvas.
+            std::vector<u8> raw(65*47,0);
+            for(int y=3;y<44;++y) for(int x=3;x<62;++x)
+                if(std::abs(x-32)<(43-y)/2+5 || (y>20&&y<29)) raw[y*65+x]=static_cast<u8>(15+(i%3));
+            CSpriteFrame sp("shape.def",65,47,raw.data(),raw.size());sp.Encode(eEncodeGeneralRLE);
+            Bitmap16Bit a(65,47),b(65,47);a.FillRect(0,0,65,47,0);b.FillRect(0,0,65,47,0xffff);
+            sp.DrawInterface(0,0,65,47,a.GetMap(),0,0,65,47,a.GetPitch(),palette,false);
+            sp.DrawInterface(0,0,65,47,b.GetMap(),0,0,65,47,b.GetPitch(),palette,false);
+            qc::scaleCoverage(65,47,fitted,[&](int x,int y){return qc::Pixel{*a.GetMap(x,y),*a.GetMap(x,y)==*b.GetMap(x,y)};},
+                [&](int x,int y){return *battle.GetMap(x,y);},[&](int x,int y,u16 p){*battle.GetMap(x,y)=p;});
+            battle.FillRect(flag.x+1,flag.y+1,std::max(1,flag.width-2),std::max(1,flag.height-2),palette.Palette[15+i%3]);
+            char text[16];std::snprintf(text,sizeof(text),"%d",i==4?9999:23+i*3);
+            // This synthetic font has a 6px advance; mirror the production
+            // flag-drop fit concept when 4 digits exceed the flagged pane.
+            const bool flagFits=diagnostic.LongestLineWidth(text)<=count.width;
+            if(!flagFits) drawFittedNativeBitmap(&skin,&battle,{flag.x,flag.y,flag.width,flag.height},1,1);
+            label(battle,cards.countBox(i,flagFits),text);
+        }
+        save(extended?"queue-664-synthetic.ppm":"queue-600-synthetic.ppm",battle,0,540,800,H-540);
+    }
+    Bitmap16Bit options(c::width,c::height);options.FillRect(0,0,c::width,c::height,0x4a45);
+    options.FrameRect(0,0,c::width,c::height,0xbdf0);options.FrameRect(3,3,c::width-6,c::height-6,0xbdf0);
+    for(const auto& panel:c::panels)
+        drawFittedNativeBitmap(&skin,&options,{panel.target.x,panel.target.y,panel.target.width,panel.target.height},3,3);
+    label(options,{c::title.x,c::title.y,c::title.width,c::title.height},"SYNTHETIC COMBAT OPTIONS GEOMETRY");
+    const char* left[]={"GRID","MOVE SHADOW","CURSOR SHADOW","QUEUE","SPELL ANIMATION"};
+    const char* right[]={"CREATURES","SPELLS","CATAPULT","BALLISTA","FIRST AID"};
+    auto rcast=[](c::Rect r){return qc::Rect{r.x,r.y,r.width,r.height};};
+    for(int i=0;i<5;++i) {box(options,rcast(c::leftCheck(i)),"X");label(options,rcast(c::leftLabel(i)),left[i]);
+        box(options,rcast(c::autoCheck(i)),"X");label(options,rcast(c::autoLabel(i)),right[i]);}
+    label(options,rcast(c::autoHeader),"AUTO COMBAT");label(options,rcast(c::creatureHeader),"CREATURE INFO");
+    for(int i=0;i<2;++i) {box(options,rcast(c::infoCheck(i)),"X");label(options,rcast(c::infoLabel(i)),i?"SPELLS":"ALL STATS");}
+    label(options,rcast(c::animationHeading),"ANIMATION SPEED");label(options,rcast(c::musicHeading),"MUSIC VOLUME");label(options,rcast(c::effectsHeading),"EFFECTS VOLUME");
+    for(int i=0;i<3;++i) {char n[4];std::snprintf(n,sizeof(n),"%d",i+1);box(options,rcast(c::animationSpeed(i)),n);}
+    for(bool music:{false,true}) for(int i=0;i<10;++i) {const auto a=c::volume(music,i);options.FrameRect(a.x,a.y,a.width,a.height,0xbdf0);}
+    box(options,rcast(c::graphics),"GRAPHICS");box(options,rcast(c::reset),"RESET");
+    const char* buttons[]={"LOAD","RESTART","MAIN MENU","RETURN"};
+    for(int i=0;i<c::actionCount;++i) box(options,rcast(c::action(i)),buttons[i]);
+    save("combat-options-synthetic.ppm",options,0,0,c::width,c::height);
+}
+
 // Regression for the missing V5 headings: the actual font::drawLines
 // vertical-center logic draws zero pixels when a 22px font is put in a
 // 19px slot. These are synthetic metrics, not claims about retail .fnt.
@@ -471,6 +769,10 @@ i32 main()
     sizes();
     messages();
     nativeSkinPixels();
+    oldCombatRenderingFailure();
+    newCombatPanelPixels();
+    newQueuePortraitPixels();
+    combatDiagnostic();
     graphicsHeadingFonts();
     CharacterSet::select(NULL);
     if (!g_failures)

@@ -37,6 +37,8 @@ public:
         COMBAT_WAIT_ID = 0x7d9,
         COMBAT_DEFEND_ID = 0x7da,
         COMBAT_QUEUE_ID = 0x7db,
+        COMBAT_QUEUE_PREV_ID = 0x7dc,
+        COMBAT_QUEUE_NEXT_ID = 0x7dd,
         COMBAT_PLACEMENT_NEXT_ID = 0x8fc,
         COMBAT_END_PLACEMENT_ID = 0x7802
     };
@@ -80,6 +82,8 @@ public:
     void scroll_rollover(i32 delta);
     static i32 scroll_up(message& msg);
     static i32 scroll_down(message& msg);
+    static i32 queue_previous(message& msg);
+    static i32 queue_next(message& msg);
     TCombatWindow(bool do_placement);
     void EndPlacementPhase();
     void combat_message(const char* new_text, bool keep,

@@ -31,6 +31,7 @@ public:
     virtual void DisableAllButtons();
     virtual void RefreshQueue(bool, bool, bool) {}
     virtual bool ScrollQueue(i32) { return false; }
+    virtual void PageQueue(i32) {}
     virtual const army* QueueArmyAt(i32, i32) const { return nullptr; }
 };
 
@@ -38,6 +39,9 @@ class TCombatControlSubWindow : public type_combat_sub_window {
 public:
     type_func_button* m_logScrollUpButton;
     type_func_button* m_logScrollDownButton;
+    type_func_button* m_queueUpButton=nullptr;
+    type_func_button* m_queueDownButton=nullptr;
+    bool m_extended=false;
     TCombatQueueWidget* m_queueWidget;
     i32 m_logStart = 0, m_logCount = 0;
     bool m_queueVisible = false, m_logVisible = true, m_queueDirty = true;
@@ -50,6 +54,7 @@ public:
     void DisableAllButtons() override;
     void RefreshQueue(bool wantQueue, bool wantLog, bool update) override;
     bool ScrollQueue(i32 delta) override;
+    void PageQueue(i32 delta) override;
     const army* QueueArmyAt(i32 x, i32 y) const override;
 };
 

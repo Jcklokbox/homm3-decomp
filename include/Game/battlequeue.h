@@ -4,6 +4,9 @@
 #include "fixed_ints.h"
 #include <algorithm>
 #include <vector>
+#include <utility>
+
+class army;
 
 namespace battlequeue {
 
@@ -73,13 +76,61 @@ inline std::vector<Unit> forecast(std::vector<Unit> units, bool secondPhase,
     return result;
 }
 
-constexpr i32 logX=214, logY=563, logWidth=400, logHeight=32;
-constexpr i32 iconSize=32, cellWidth=33, visibleSlots=logWidth/cellWidth;
-constexpr i32 pageStart(i32 requested,i32 count) { return std::clamp(requested,0,std::max(0,count-visibleSlots)); }
-constexpr i32 slotAt(i32 x,i32 y) {
-    if (y<logY || y>=logY+logHeight || x<logX || x>=logX+visibleSlots*cellWidth) return -1;
-    const i32 local=x-logX;
-    return local%cellWidth < iconSize ? local/cellWidth : -1;
+
+// Projection of the public, deterministic parts of army::ResetRound.
+// The UI does not call ResetRound or new_turn on an actual army: both can
+// have game/audio effects. Existing spell durations and speed changes are
+// data, not a prediction of future spells, damage, morale or player actions.
+struct RoundEffects {
+    i32 rawSpeed, prayerExpires, hasteExpires;
+    bool slowRemains;
+    float slowFactor;
+    i32 blindRounds, stoneRounds, paralysisRounds, vanishRounds;
+};
+
+inline i32 speedWithSlow(i32 speed, bool slow, bool siege, float factor)
+{
+    if (!slow) return speed;
+    if (siege) return 0;
+    return std::max(1, static_cast<i32>(speed * factor));
+}
+
+constexpr bool remainsAfterRound(i32 rounds) { return rounds != 0 && rounds != 1; }
+
+inline Unit projectNextRound(Unit unit, const RoundEffects& e)
+{
+    unit.done = unit.waiting = unit.morale = unit.reset = false;
+    unit.dead = unit.dead || e.vanishRounds == 0 || e.vanishRounds == 1;
+    unit.incapacitated = remainsAfterRound(e.blindRounds) || remainsAfterRound(e.stoneRounds)
+        || remainsAfterRound(e.paralysisRounds);
+    const i32 speed = unit.siege ? e.rawSpeed : e.rawSpeed - e.prayerExpires - e.hasteExpires;
+    unit.speed = speedWithSlow(speed, e.slowRemains, unit.siege, e.slowFactor);
+    return unit;
+}
+
+// Native army adapter implemented beside GetSpeed; read-only, no resource
+// access or calls into the mutating round logic.
+Unit projectedUnit(const army& stack, Unit current);
+
+// ResetRound keeps the last physical army side. The next NextArmy call
+// applies the same catapult tie-side normalization as the normal selector.
+// No current army is already selected at the start of the projected round.
+inline std::vector<Unit> forecastNextRound(const std::vector<Unit>& current,
+                                          std::vector<Unit> projected,
+                                          bool secondPhase, i32 lastSide, i32 currentIndex)
+{
+    const auto remainder = forecast(current, secondPhase, lastSide, currentIndex);
+    if (!remainder.empty()) {
+        const auto& tail = remainder.back();
+        lastSide = tail.side == 0 && tail.catapult ? 1 : tail.side;
+    } else {
+        for (const auto& u : current)
+            if (u.side == lastSide && u.index == currentIndex) {
+                if (u.side == 0 && u.catapult) lastSide = 1;
+                break;
+            }
+    }
+    return forecast(std::move(projected), false, lastSide, -1);
 }
 
 } // namespace battlequeue

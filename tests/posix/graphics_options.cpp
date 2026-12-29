@@ -44,24 +44,72 @@ constexpr Rect shift(Rect r, int x, int y)
 void combatLayout()
 {
     namespace c = combatoptionslayout;
-    const Rect screen{0,0,800,600};
     const Rect modal{0,0,c::width,c::height};
-    check(inside({c::x,c::y,c::width,c::height},screen),"combat options inside game screen");
-    check(c::backgroundTop.y+c::backgroundTop.height==c::backgroundBottom.y,
-          "combat background joins at native bottom band");
-    check(c::backgroundBottom.y+c::backgroundBottom.height==c::height,
-          "combat background fills new modal");
-    const Rect old{0,0,c::width,c::originalContent};
-    const std::array<Rect,6> controls{{c::queueCheck,c::queueLabel,c::graphics,
-      c::action(0),c::action(1),c::action(2)}};
-    for(size_t i=0;i<controls.size();++i) {
-        check(inside(controls[i],modal) && !overlap(controls[i],old),
-              "new combat controls inside modal and below native controls");
-        for(size_t j=i+1;j<controls.size();++j)
-            check(!overlap(controls[i],controls[j]),"combat controls do not overlap");
+    const Rect nativeInterior{20,16,c::sourceWidth-40,410-16};
+    static_assert(c::width==512 && c::height==512 && c::width%256==0 && c::height%256==0,
+                  "native 256px tiles and 64px edge frames fit without rounding");
+    static_assert(c::frameFirstId>=2000,"native shell ID range cannot collide with combat controls");
+    check(c::sourceWidth==481 && c::sourceHeight==431,"stock combat options source dimensions");
+    for (size_t i=0;i<std::size(c::panels);++i) {
+        const auto& p=c::panels[i];
+        check(inside(p.source,nativeInterior) && inside(p.target,modal),
+              "native panel copies only leather interior, never the red original outer/footer border");
+        check(p.source.height==p.target.height && p.edgeX>=0 && p.source.width<=p.target.width,
+              "inset components retain height and use only horizontal native tiling");
+        for(size_t j=i+1;j<std::size(c::panels);++j)
+            check(!overlap(p.target,c::panels[j].target),"native inset backgrounds do not overlap each other");
     }
-    check(c::backgroundBottomSource.y+c::backgroundBottomSource.height==c::originalHeight,
-          "combat panel retains native bottom edge");
+    std::vector<Rect> controls{c::title,c::autoHeader,c::creatureHeader,c::animationHeading,
+        c::musicHeading,c::effectsHeading,c::graphics,c::reset};
+    for(int i=0;i<5;++i) {
+        controls.push_back(c::leftCheck(i));controls.push_back(c::leftLabel(i));
+        controls.push_back(c::autoCheck(i));controls.push_back(c::autoLabel(i));
+    }
+    for(int i=0;i<2;++i) { controls.push_back(c::infoCheck(i));controls.push_back(c::infoLabel(i)); }
+    for(int i=0;i<3;++i) {
+        const Rect r=c::animationSpeed(i); controls.push_back(r);
+        check(inside(r,c::animationPanel.target),"every original 3 speed selector inside own native panel");
+    }
+    for(bool music:{false,true}) for(int i=0;i<10;++i) {
+        const Rect r=c::volume(music,i); controls.push_back(r);
+        check(inside(r,music?c::musicPanel.target:c::effectsPanel.target),"all 10 slider steps inside matching native panel");
+        check(r.contains(r.x,r.y) && r.contains(r.x+r.width-1,r.y+r.height-1) &&
+              !r.contains(r.x+r.width,r.y) && !r.contains(r.x,r.y+r.height),"native slider exact half-open hitboxes");
+    }
+    for(int i=0;i<c::actionCount;++i) controls.push_back(c::action(i));
+    check(c::actionCount==4,"Load Restart Main Menu and Return to Game share one aligned native row");
+    check(c::queueCheck.y==c::leftCheck(3).y && c::leftCheck(4).y>c::queueCheck.y,
+          "Queue fourth, original spell-book animation retained fifth");
+    for (size_t i=0;i<controls.size();++i) {
+        check(inside(controls[i],modal),"all native combat options controls inside 512 dialog");
+        for(size_t j=i+1;j<controls.size();++j)
+            check(!overlap(controls[i],controls[j]),"all interactive controls and text rectangles nonoverlapping");
+    }
+    std::array<Rect,5> actionBounds{c::reset,c::action(0),c::action(1),c::action(2),c::action(3)};
+    for(size_t i=0;i<actionBounds.size();++i) {
+        const auto slot=actionBounds[i], envelope=c::actionEnvelope(slot);
+        check(inside(envelope,modal),"localized sprite envelope inside native dialog");
+        for (int w:{94,100,103,106}) for (int h:{43,48,51,54}) {
+            check(c::fitsSprite(envelope,w,h) && inside(c::centeredSprite(slot,w,h),envelope),
+                  "localized native sprite variation stays inside fixed safe action envelope");
+        }
+        check(!c::fitsSprite(envelope,107,48) && !c::fitsSprite(envelope,100,55),
+              "oversize translated art must take safe fallback rather than spill into adjacent controls");
+        for(size_t j=i+1;j<actionBounds.size();++j)
+            check(!overlap(envelope,c::actionEnvelope(actionBounds[j])),"localized action envelopes never collide");
+        for (const Rect other:controls) {
+            if (other.x==slot.x && other.y==slot.y && other.width==slot.width && other.height==slot.height) continue;
+            check(!overlap(envelope,other),"localized action envelope clear of every other control");
+        }
+    }
+    for(int canvas:{800,960,1060}) for(int height:{600,664}) {
+        const int margin=(canvas-800)/2;
+        const Rect physical{c::x+margin,c::y,c::width,c::height};
+        check(inside(physical,{0,0,canvas,height}),"native options fits both canvas heights and all widths");
+        check(physical.x*2+c::width==canvas,"options keeps physical horizontal center");
+        for(const Rect r:controls)
+            check(inside(shift(r,physical.x,physical.y),{0,0,canvas,height}),"every physical hitbox remains in canvas");
+    }
 }
 void layout()
 {

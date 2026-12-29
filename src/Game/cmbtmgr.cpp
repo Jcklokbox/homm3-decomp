@@ -22,6 +22,7 @@
 #include "herospec.h"
 #include "inputmgr.h"
 #include "kb.h"
+#include "language.h"
 #include "kbwin.h"
 #include "mapcell.h"
 #include "misc.h"
@@ -731,12 +732,11 @@ i32 combatManager::Open(i32 newPriority)
         sprintf(tempText,
                 "battle%02d.wav",
                 Random(1, 8) - 1);
-        const SAMPLE2 openingCue = LoadPlaySample(tempText);
-        // The port's mixer owns decoded PCM after MemorySample returns.
-        // Release only the resource, not the still-playing sample handle:
-        // the cue can finish while the player already controls the battle.
-        ResourceManager::Dispose(openingCue.resSample);
+        gpSoundManager->BeginMusicIntro(tempText);
         gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, true);
+        // The board stays at its native 556px height; only the control
+        // canvas gains the extra strip. Failure retains the compact mode.
+        gpWindowManager->SetBattleCanvas(true);
     }
 
     SaveScreenPreGrid = new Bitmap16Bit(SCREEN_WIDTH, COMBAT_AREA_HEIGHT);
@@ -772,6 +772,7 @@ i32 combatManager::Open(i32 newPriority)
 
     turn_number = 0;
     m_turnQueueCurrentKnown = false;
+    m_turnQueueRound = InPlacementPhase ? 0 : 1;
     currControl = COMBAT_DEFENDER;
     currArmyGroup = COMBAT_DEFENDER;
     currArmyIndex = 0;
@@ -820,9 +821,9 @@ i32 combatManager::Open(i32 newPriority)
         sprintf(tempName,
                 "combat%02d",
                 SRandom(1, 4));
-        // Keep the opening cue and other playing effects when starting the
-        // combat stream. The mixer plays them on independent voices.
-        gpSoundManager->StartMP3(tempName, MILES_LOOP_FOREVER, false);
+        // The cue and track are sequenced by actual mixer completion, not
+        // by waiting in the combat loop. Other effects remain independent.
+        gpSoundManager->StartMP3AfterIntro(tempName, MILES_LOOP_FOREVER);
     }
 
     glTimers[GLOBAL_COMBAT_CYCLE_TIMER_SLOT] = GameTime::Get();
@@ -855,6 +856,9 @@ i32 combatManager::Open(i32 newPriority)
 
 void combatManager::Close()
 {
+    // The fade pumps PollSound, so revoke an unfinished battle cue/track
+    // before the closing transition can accidentally start that music.
+    gpSoundManager->CancelMusicIntro();
     if (!IsQuickCombat())
         gpWindowManager->FadeScreen(FADE_TO_BLACK, DEFAULT_FADE_SPEED, true);
 
@@ -871,6 +875,8 @@ void combatManager::Close()
         delete mainWindow;
         mainWindow = NULL;
     }
+    if (canvasHeight()>SCREEN_HEIGHT && !gpWindowManager->SetBattleCanvas(false))
+        ShutDown(language::Tr("combat.canvas_restore_failed"));
     if (netMsgHandlerPause)
         delete netMsgHandlerPause;
     status = STATUS_INACTIVE;
@@ -1713,6 +1719,31 @@ std::vector<const army*> combatManager::BuildTurnQueue() const
             units.push_back(entry);
         }
     const auto order = battlequeue::forecast(std::move(units), in_second_phase, currArmyGroup, currArmyIndex);
+    result.reserve(order.size());
+    for (const auto& entry : order)
+        result.push_back(&Armies[entry.side][entry.index]);
+    return result;
+}
+
+std::vector<const army*> combatManager::BuildNextRoundQueue() const
+{
+    std::vector<const army*> result;
+    if (!m_turnQueueCurrentKnown || InPlacementPhase || bBattleOver || IsQuickCombat() || !bCombatShowIt)
+        return result;
+    std::vector<battlequeue::Unit> current, projected;
+    current.reserve(NUM_SIDES*MAX_COMBAT_ARMIES);
+    projected.reserve(NUM_SIDES*MAX_COMBAT_ARMIES);
+    for (i32 side = 0; side < NUM_SIDES; ++side)
+        for (i32 index = 0; index < numArmies[side]; ++index) {
+            const army& stack = Armies[side][index];
+            auto unit = turnUnit(stack);
+            unit.dead = unit.dead || stack.numTroops <= 0;
+            current.push_back(unit);
+            if (unit.dead) continue;
+            projected.push_back(battlequeue::projectedUnit(stack,unit));
+        }
+    const auto order = battlequeue::forecastNextRound(current,std::move(projected),
+                               in_second_phase,currArmyGroup,currArmyIndex);
     result.reserve(order.size());
     for (const auto& entry : order)
         result.push_back(&Armies[entry.side][entry.index]);

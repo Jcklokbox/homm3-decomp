@@ -265,8 +265,8 @@ void mouseManager::Update(bool bForceIt)
         new_rect.top = 0;
     if (new_rect.right > SCREEN_WIDTH + screenMargin())
         new_rect.right = SCREEN_WIDTH + screenMargin();
-    if (new_rect.bottom > SCREEN_HEIGHT)
-        new_rect.bottom = SCREEN_HEIGHT;
+    if (new_rect.bottom > canvasHeight())
+        new_rect.bottom = canvasHeight();
 
     if (new_rect.left >= LastDraw.right
             || new_rect.right <= LastDraw.left
@@ -409,7 +409,7 @@ void mouseManager::CheckUpdate()
         Update(false);
         if (platform::onWindowThread()) {
             if (CurrentX < -screenMargin() || CurrentX >= SCREEN_WIDTH + screenMargin()
-                || CurrentY < 0 || CurrentY >= SCREEN_HEIGHT) {
+                || CurrentY < 0 || CurrentY >= canvasHeight()) {
                 if (!SystemPointerIsOn) {
                     ShowSystemCursor(true);
                     SystemPointerIsOn = true;

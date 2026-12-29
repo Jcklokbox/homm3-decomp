@@ -280,6 +280,10 @@ const char* filterName(GraphicsFilter filter)
 }
 #endif
 i32 g_margin = 0;
+i32 g_height = kHeight;
+// Keep the proven legacy texture available for a no-allocation return.
+SDL_Texture* g_legacyTexture = nullptr;
+SDL_MouseButtonFlags g_suppressedMouseButtons = 0;
 i32 g_wantedMargin = 0;
 std::vector<std::uint16_t> g_screen(kGameWidth * kHeight);
 bool g_dirty = true;
@@ -372,6 +376,7 @@ void finishRecording()
 
 void pointerEvent(InputKind kind, i32 x, i32 y)
 {
+    y = std::clamp(y, 0, height() - 1);
     g_pointer = { x, y };
     InputEvent event = {};
     event.kind = kind;
@@ -432,7 +437,7 @@ void toGame(const ReplayAction& action)
         InputEvent event = {};
         event.kind = inputPointerWheel;
         event.x = action.x;
-        event.y = action.y;
+        event.y = std::clamp(action.y, 0, height() - 1);
         event.wheelSteps = action.rows;
         g_events.push_back(event);
         break;
@@ -633,7 +638,7 @@ ReplayAction hostAction(ReplayAction::Kind kind, i32 x = 0, i32 y = 0)
     ReplayAction action;
     action.kind = kind;
     action.x = std::clamp(x, 0, width() - 1) - margin();
-    action.y = std::clamp(y, 0, kHeight - 1);
+    action.y = std::clamp(y, 0, height() - 1);
     return action;
 }
 
@@ -714,10 +719,10 @@ void fingerEvent(SDL_Event event)
     // One that lands on the bars beside the picture does nothing. One that
     // slides onto them goes on.
     const bool inside = finger.x >= 0 && finger.x < static_cast<float>(width())
-        && finger.y >= 0 && finger.y < static_cast<float>(kHeight);
+        && finger.y >= 0 && finger.y < static_cast<float>(height());
     const float left = static_cast<float>(margin());
     const touch::Point at = { std::clamp(finger.x, 0.0f, static_cast<float>(width() - 1)) - left,
-                              std::clamp(finger.y, 0.0f, static_cast<float>(kHeight - 1)) };
+                              std::clamp(finger.y, 0.0f, static_cast<float>(height() - 1)) };
     switch (event.type) {
     case SDL_EVENT_FINGER_DOWN:
         if (inside)
@@ -819,7 +824,7 @@ void hostEvents()
             if (!SDL_RenderCoordinatesFromWindow(g_renderer,
                     event.wheel.mouse_x + 0.5f, event.wheel.mouse_y + 0.5f, &fx, &fy))
                 break;
-            if (fx < 0 || fy < 0 || fx >= width() || fy >= kHeight)
+            if (fx < 0 || fy < 0 || fx >= width() || fy >= height())
                 break; // outside the rendered picture
             ReplayAction action = hostAction(ReplayAction::Kind::Wheel,
                 static_cast<i32>(SDL_floorf(fx)), static_cast<i32>(SDL_floorf(fy)));
@@ -836,6 +841,14 @@ void hostEvents()
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             mouse = true;
+            if (event.type != SDL_EVENT_MOUSE_MOTION) {
+                const SDL_MouseButtonFlags button = SDL_BUTTON_MASK(event.button.button);
+                if (g_suppressedMouseButtons & button) {
+                    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                        g_suppressedMouseButtons &= ~button;
+                    break;
+                }
+            }
             // Render coordinates are the 800x600 screen's; outside the
             // letterboxed picture they hold to its edge. The pointer is at
             // the centre of its window pixel, which shows the game's pixel
@@ -1000,6 +1013,10 @@ void shutdown()
 #endif
     if (g_texture)
         SDL_DestroyTexture(g_texture);
+    if (g_legacyTexture) SDL_DestroyTexture(g_legacyTexture);
+    g_legacyTexture = nullptr;
+    g_height = kHeight;
+    g_screen.resize(static_cast<std::size_t>(width()) * height());
     if (g_renderer)
         SDL_DestroyRenderer(g_renderer);
     if (g_window)
@@ -1016,6 +1033,8 @@ i32 margin()
 {
     return g_margin;
 }
+
+i32 height() { return g_height; }
 
 i32 width()
 {
@@ -1038,6 +1057,7 @@ i32 marginFor(i32 windowWidth, i32 windowHeight)
 
 bool marginWaits()
 {
+    if (height() != kHeight) return false;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
     // FitScreen must not rebuild the source while a preview keeps the
     // original source-sized shader. Preserve the wanted margin for later.
@@ -1076,12 +1096,12 @@ bool applyFilter(GraphicsFilter requested)
     PixelArt* next = nullptr;
     GraphicsFilter effective = fallback;
     if (requested == GraphicsFilter::Fsr) {
-        next = makePixelArt(g_renderer, width(), kHeight, PictureFilter::Fsr);
+        next = makePixelArt(g_renderer, width(), height(), PictureFilter::Fsr);
         if (next)
             effective = GraphicsFilter::Fsr;
     }
     if (!next && (requested == GraphicsFilter::Fsr || requested == GraphicsFilter::PixelArt)) {
-        next = makePixelArt(g_renderer, width(), kHeight, PictureFilter::PixelArt);
+        next = makePixelArt(g_renderer, width(), height(), PictureFilter::PixelArt);
         if (next)
             effective = GraphicsFilter::PixelArt;
     }
@@ -1112,7 +1132,7 @@ void describePerformance()
     char line[256];
     std::snprintf(line,sizeof(line),"SDL video=%s renderer=%s vsync=%d refresh=%.2f Hz\nSource=%dx%d output=%dx%d\n",
                   backend?backend:"?",renderer?renderer:"?",vsync,
-                  display?display->refresh_rate:0.0,width(),kHeight,pixelW,pixelH);
+                  display?display->refresh_rate:0.0,width(),height(),pixelW,pixelH);
     std::string info=line;
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
     info += std::string("Filter requested=")+filterName(g_pictureFilter)+" effective="+filterName(g_effectiveFilter)+"\n";
@@ -1192,10 +1212,10 @@ bool showWidth()
 {
     if (g_texture)
         SDL_DestroyTexture(g_texture);
-    SDL_SetRenderLogicalPresentation(g_renderer, width(), kHeight,
+    SDL_SetRenderLogicalPresentation(g_renderer, width(), height(),
                                      SDL_LOGICAL_PRESENTATION_LETTERBOX);
     g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB565,
-                                  SDL_TEXTUREACCESS_STREAMING, width(), kHeight);
+                                  SDL_TEXTUREACCESS_STREAMING, width(), height());
     if (!g_texture) {
         host::report("window", "SDL_CreateTexture: %s", SDL_GetError());
         return false;
@@ -1209,7 +1229,7 @@ bool showWidth()
     SDL_SetTextureScaleMode(g_texture, system::kWindow.scaling);
 #ifdef HOMM3_PIXEL_ART
     destroyPixelArt(g_art);
-    g_art = makePixelArt(g_renderer, width(), kHeight);
+    g_art = makePixelArt(g_renderer, width(), height());
     if (!g_art)
         host::log("no pixel art, the picture is scaled by SDL");
 #endif
@@ -1222,15 +1242,131 @@ bool showWidth()
 
 }
 
+bool setHeight(i32 nextHeight)
+{
+    if (nextHeight == height()) return true;
+    if ((nextHeight != kHeight && nextHeight != kBattleHeight) || !g_renderer || !g_texture
+        || host::currentTask() != host::kMainTask || cameraFrameBatchActive())
+        return false;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (g_filterPreview) return false;
+#endif
+    if (!SDL_FlushRenderer(g_renderer)) return false;
+    const bool entering = nextHeight == kBattleHeight;
+    std::vector<std::uint16_t> larger;
+    SDL_Texture* nextTexture = g_legacyTexture;
+    if (entering) {
+        try {
+            larger = g_screen;
+            larger.resize(static_cast<std::size_t>(width()) * nextHeight, 0);
+        } catch (...) { return false; }
+        nextTexture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB565,
+            SDL_TEXTUREACCESS_STREAMING, width(), nextHeight);
+        if (!nextTexture) return false;
+    } else if (!nextTexture) {
+        return false;
+    }
+    const i32 oldHeight = height();
+    SDL_Texture* previous = g_texture;
+    if (!SDL_SetRenderLogicalPresentation(g_renderer, width(), nextHeight,
+                                           SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+        if (entering) SDL_DestroyTexture(nextTexture);
+        SDL_SetRenderLogicalPresentation(g_renderer,width(),oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        return false;
+    }
+#ifdef HOMM3_PIXEL_ART
+    PixelArt* previousArt = g_art;
+    g_art = nullptr;
+#endif
+    g_texture = nextTexture;
+    g_height = nextHeight;
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!applyFilter(g_pictureFilter)) {
+        // The texture returned to was previously usable. A nearest native
+        // sample avoids stranding the game in its extended layout even if
+        // a driver refuses the preferred mode on return.
+        if (!entering && SDL_SetTextureScaleMode(g_texture,SDL_SCALEMODE_NEAREST)) {
+            g_effectiveFilter = g_fallbackFilter = GraphicsFilter::Nearest;
+        } else {
+            g_texture = previous;
+            g_height = oldHeight;
+#ifdef HOMM3_PIXEL_ART
+            g_art = previousArt;
+#endif
+            SDL_SetRenderLogicalPresentation(g_renderer,width(),oldHeight,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+            if (entering) SDL_DestroyTexture(nextTexture);
+            return false;
+        }
+    }
+#else
+    SDL_SetTextureScaleMode(g_texture, system::kWindow.scaling);
+#ifdef HOMM3_PIXEL_ART
+    g_art = makePixelArt(g_renderer,width(),height());
+#endif
+#endif
+#ifdef HOMM3_PIXEL_ART
+    destroyPixelArt(previousArt);
+#endif
+    if (entering) {
+        g_legacyTexture = previous;
+        g_screen.swap(larger);
+    } else {
+        g_legacyTexture = nullptr;
+        SDL_DestroyTexture(previous);
+        g_screen.resize(static_cast<std::size_t>(width()) * height());
+    }
+    // A tap or wheel queued under the previous geometry must not activate
+    // the new menu. Retain close/focus/key events, release any focus-held
+    // key, discard old pointer events and cancel touch gestures.
+    focus::resetCanvas([](const ReplayAction& action) { toGame(action); });
+    touch::resetCanvas();
+    controls::comeBackFromKeyboard();
+    const auto oldPointerEvent = [](const InputEvent& e) {
+        return e.kind == inputPointerMove || e.kind == inputPointerWheel
+            || e.kind == inputLeftDown || e.kind == inputLeftUp
+            || e.kind == inputRightDown || e.kind == inputRightUp;
+    };
+    g_events.erase(std::remove_if(g_events.begin(),g_events.end(),oldPointerEvent),g_events.end());
+    if (g_recording) {
+        auto& events = g_recording->pending;
+        events.erase(std::remove_if(events.begin(),events.end(),[](const ReplayAction& a) {
+            using Kind = ReplayAction::Kind;
+            return a.kind == Kind::Move || a.kind == Kind::Wheel || a.kind == Kind::LeftDown
+                || a.kind == Kind::LeftUp || a.kind == Kind::RightDown || a.kind == Kind::RightUp
+                || a.kind == Kind::Scroll || a.kind == Kind::Drag || a.kind == Kind::Zoom
+                || a.kind == Kind::ScrollEnd || a.kind == Kind::MouseAway || a.kind == Kind::MouseHome;
+        }),events.end());
+    }
+    SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_WHEEL);
+    SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_CANCELED);
+    g_fingers.clear();
+    float mouseX=0,mouseY=0;
+    g_suppressedMouseButtons = SDL_GetMouseState(&mouseX,&mouseY);
+    if (!g_replay && SDL_GetMouseFocus()==g_window) {
+        float x=0,y=0;
+        if (SDL_RenderCoordinatesFromWindow(g_renderer,mouseX+0.5f,mouseY+0.5f,&x,&y)) {
+            g_pointer.x=std::clamp(static_cast<i32>(SDL_floorf(x)),0,width()-1)-margin();
+            g_pointer.y=static_cast<i32>(SDL_floorf(y));
+        }
+    }
+    g_pointer.y = std::clamp(g_pointer.y,0,height()-1);
+    g_dirty = true;
+    g_exposed = true;
+    g_changedPixels = 0;
+    g_performanceContextDirty = true;
+    host::log("screen %dx%d",width(),height());
+    return true;
+}
+
 void takeMargin()
 {
     if (!marginWaits())
         return;
     g_margin = g_wantedMargin;
-    g_screen.assign(static_cast<std::size_t>(width()) * kHeight, 0);
+    g_screen.assign(static_cast<std::size_t>(width()) * height(), 0);
     if (g_renderer)
         showWidth();
-    host::log("screen %dx%d", width(), kHeight);
+    host::log("screen %dx%d", width(), height());
 }
 
 std::uint16_t* screen()
@@ -1381,7 +1517,7 @@ const std::uint64_t kNextPicture = 12000000;  // nanoseconds
 const std::uint64_t kNextPointer = 4000000;
 // So long after its last picture the map stands still.
 const std::uint64_t kMapStands = 100000000;
-const std::uint64_t kSmallChange = kGameWidth * kHeight / 4;
+std::uint64_t smallChange() { return static_cast<std::uint64_t>(kGameWidth) * height() / 4; }
 std::uint64_t g_shownAt = 0;
 std::uint64_t g_largeShownAt = 0;
 
@@ -1400,7 +1536,7 @@ bool alreadyShown()
 bool isDue(std::uint64_t now)
 {
     const std::uint64_t waits = now - g_largeShownAt < kMapStands ? kNextPicture : kNextPointer;
-    if (g_changedPixels < kSmallChange && !g_exposed && now - g_shownAt < waits)
+    if (g_changedPixels < smallChange() && !g_exposed && now - g_shownAt < waits)
         return false;
     if (!alreadyShown())
         return true;
@@ -1481,7 +1617,7 @@ void present()
 #endif
         g_performance.frame(perfStart, submitted, g_shownAt, filteredPixels);
     }
-    if (g_changedPixels >= kSmallChange)
+    if (g_changedPixels >= smallChange())
         g_largeShownAt = g_shownAt;
     g_changedPixels = 0;
     if (system::pictureShown)
@@ -1572,7 +1708,7 @@ bool saveScreen(const std::string& path)
     if (!file)
         return false;
     const i32 rowBytes = width() * 3;
-    const std::uint32_t imageBytes = rowBytes * kHeight;
+    const std::uint32_t imageBytes = rowBytes * height();
     u8 header[54] = { 'B', 'M' };
     auto put32 = [&](i32 at, std::uint32_t value) {
         for (i32 i = 0; i < 4; ++i)
@@ -1582,14 +1718,14 @@ bool saveScreen(const std::string& path)
     put32(10, 54);
     put32(14, 40);
     put32(18, width());
-    put32(22, kHeight);
+    put32(22, height());
     header[26] = 1;
     header[28] = 24;
     put32(34, imageBytes);
     std::fwrite(header, 1, sizeof(header), file);
     std::vector<u8> row(rowBytes);
     const std::vector<std::uint16_t>& shown = picture();
-    for (i32 y = kHeight - 1; y >= 0; --y) {
+    for (i32 y = height() - 1; y >= 0; --y) {
         const std::uint16_t* pixels = &shown[y * width()];
         for (i32 x = 0; x < width(); ++x) {
             std::uint16_t pixel = pixels[x];

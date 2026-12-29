@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <vector>
+#include <memory>
 
 namespace platform {
 
@@ -30,8 +31,10 @@ struct SurfaceState {
     // The screen changes its width with the display.
     void measure()
     {
-        if (screen)
+        if (screen) {
             width = window::width();
+            height = window::height();
+        }
     }
     // A change of the screen, all of it or the part given.
     void changed() const { changed({ 0, 0, width, height }); }
@@ -98,17 +101,17 @@ Surface openScreen(ColorMasks* masks)
     Surface surface = new SurfaceState;
     surface->screen = true;
     surface->width = window::width();
-    surface->height = window::kHeight;
+    surface->height = window::height();
     return surface;
 }
 
 Surface createSurface(i32 width, i32 height)
 {
-    Surface surface = new SurfaceState;
+    auto surface = std::make_unique<SurfaceState>();
     surface->width = width;
     surface->height = height;
     surface->memory.assign(static_cast<std::size_t>(width) * height, 0);
-    return surface;
+    return surface.release();
 }
 
 void releaseSurface(Surface surface)

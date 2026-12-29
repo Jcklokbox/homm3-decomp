@@ -6,6 +6,9 @@
 
 #include "border.h"
 #include "battlequeue.h"
+#include "queuecard.h"
+#include "nativebitmap.h"
+#include "language.h"
 #include "bitmap16.h"
 #include "bitmap816.h"
 #include "palette.h"
@@ -27,21 +30,74 @@
 #include "window.h"
 #include "winmgr.h"
 
+namespace {
+
+// The tall combat bar uses the native leather material and the original
+// combat bar's outer frame pixels only. The old button sockets and status
+// rectangle are NOT stretched into the new layout.
+class TExtendedCombatBar : public bitmapBorder {
+    Bitmap816* leather;
+public:
+    TExtendedCombatBar(i32 height)
+        : bitmapBorder(0,0,SCREEN_WIDTH,height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
+                       "cbar.pcx",widget::BITMAP_BORDER),
+          leather(ResourceManager::GetBitmap816("diboxbck.pcx")) {}
+    ~TExtendedCombatBar() override { ResourceManager::Dispose(leather); }
+    void Draw() const override {
+        Bitmap16Bit* screen=gpWindowManager->screenBitmap;
+        const nativeskin::Rect dst{parentWindow->x+x,parentWindow->y+y,width,height};
+        drawFittedNativeBitmap(leather,screen,dst,0,0);
+        const i32 sw=borderBitmap->GetWidth(),sh=borderBitmap->GetHeight();
+        // The original ICM buttons begin at x=3,y=5; keep only the thin
+        // outer trim, not the interior art or its former control holes.
+        constexpr i32 edgeX=3,edgeY=4;
+        nativeskin::forEachSlice({0,0,sw,sh},dst,edgeX,edgeY,
+            [&](nativeskin::Rect src,nativeskin::Rect target) {
+                if (src.x>=edgeX && src.x+src.width<=sw-edgeX
+                    && src.y>=edgeY && src.y+src.height<=sh-edgeY) return;
+                borderBitmap->Draw(src.x,src.y,src.width,src.height,screen,target.x,target.y,false);
+            });
+    }
+};
+
+// Keep real localized sprite dimensions when they fit the native slot.
+// Unusually large translated skins are bounded by the existing fitted
+// button path; neither the visual nor the hitbox can invade another slot.
+void placeNativeControl(button* item,queuecard::Rect r)
+{
+    item->width=std::min(r.width,item->GetRealWidth());
+    item->height=std::min(r.height,item->GetRealHeight());
+    if (item->width!=item->GetRealWidth() || item->height!=item->GetRealHeight())
+        item->SetFittedSkin(3,3);
+    item->x=r.x+(r.width-item->width)/2;
+    item->y=r.y-COMBAT_AREA_HEIGHT+(r.height-item->height)/2;
+}
+
+button* combatButton(queuecard::Rect r,i32 id,const char* def,bool extended,
+                     i32 normal=button::eButtonNormal,i32 pressed=button::eButtonSelected,i32 hotkey=0)
+{
+    auto* item=new button(r.x,r.y-COMBAT_AREA_HEIGHT,r.width,r.height,id,def,normal,pressed,false,hotkey);
+    if (extended) placeNativeControl(item,r);
+    return item;
+}
+
+} // namespace
+
 // Rows 0..3 and 6..8 of gCombatWindowHelp serve both control bars.
 // The combat log uses rows 4 and 5, and the placement buttons use 9 and 10.
 // Two human players disable Auto Combat through the parent window.
 type_combat_sub_window::type_combat_sub_window(
     heroWindow* parent, const char* background_sprite_name)
     : TSubWindow(0, COMBAT_AREA_HEIGHT, SCREEN_WIDTH,
-                 SCREEN_HEIGHT - COMBAT_AREA_HEIGHT, parent)
+                 parent->height - COMBAT_AREA_HEIGHT, parent)
 {
     m_rolloverWidget = NULL;
     Widgets.reserve(10);
 
-    bitmapBorder* background = new bitmapBorder(
-        0, 0, SCREEN_WIDTH, SCREEN_HEIGHT - COMBAT_AREA_HEIGHT,
-        TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
-        background_sprite_name, widget::BITMAP_BORDER);
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    bitmapBorder* background = bar.extended ? static_cast<bitmapBorder*>(new TExtendedCombatBar(bar.bar.height))
+        : new bitmapBorder(0,0,SCREEN_WIDTH,bar.bar.height,TCombatWindow::COMBAT_CONTROL_BACKGROUND_ID,
+                           background_sprite_name,widget::BITMAP_BORDER);
     if (gpCombatManager->iPlayer[gpCombatManager->currControl] >= 0)
         background->SetPlayerPaletteColors(
             gpCombatManager->iPlayer[gpCombatManager->currControl]);
@@ -49,56 +105,49 @@ type_combat_sub_window::type_combat_sub_window(
         background->SetPlayerPaletteColors(gpGame->GetLocalPlayerGamePos());
     Widgets.push_back(background);
 
-    button* b = new button(54, 5, 48, 36,
-        TCombatWindow::COMBAT_SURRENDER_ID, "icm001.def");
+    button* b = combatButton(bar.surrender,TCombatWindow::COMBAT_SURRENDER_ID,"icm001.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_SURRENDER].Rollover,
         gCombatWindowHelp[COMBAT_HELP_SURRENDER].RightClick, true);
     b->set_hotkey(KEYCODE_S);
     Widgets.push_back(b);
 
-    b = new button(105, 5, 48, 36,
-        TCombatWindow::COMBAT_RETREAT_ID, "icm002.def");
+    b = combatButton(bar.retreat,TCombatWindow::COMBAT_RETREAT_ID,"icm002.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_RETREAT].Rollover,
         gCombatWindowHelp[COMBAT_HELP_RETREAT].RightClick, true);
     b->set_hotkey(KEYCODE_R);
     Widgets.push_back(b);
 
-    b = new button(3, 5, 48, 36,
-        TCombatWindow::COMBAT_OPTIONS_ID, "icm003.def");
+    b = combatButton(bar.options,TCombatWindow::COMBAT_OPTIONS_ID,"icm003.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_OPTIONS].Rollover,
         gCombatWindowHelp[COMBAT_HELP_OPTIONS].RightClick, true);
     b->set_hotkey(KEYCODE_O);
     Widgets.push_back(b);
 
-    b = new button(156, 5, 48, 36,
-        TCombatWindow::COMBAT_AUTO_COMBAT_ID, "icm004.def");
+    b = combatButton(bar.autoCombat,TCombatWindow::COMBAT_AUTO_COMBAT_ID,"icm004.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_AUTO_COMBAT].Rollover,
         gCombatWindowHelp[COMBAT_HELP_AUTO_COMBAT].RightClick, true);
     b->set_hotkey(KEYCODE_A);
     Widgets.push_back(b);
 
-    b = new button(645, 5, 48, 36,
-        TCombatWindow::COMBAT_CAST_SPELL_ID, "icm005.def");
+    b = combatButton(bar.cast,TCombatWindow::COMBAT_CAST_SPELL_ID,"icm005.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_CAST_SPELL].Rollover,
         gCombatWindowHelp[COMBAT_HELP_CAST_SPELL].RightClick, true);
     b->set_hotkey(KEYCODE_C);
     Widgets.push_back(b);
 
-    b = new button(696, 5, 48, 36,
-        TCombatWindow::COMBAT_WAIT_ID, "icm006.def");
+    b = combatButton(bar.wait,TCombatWindow::COMBAT_WAIT_ID,"icm006.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_WAIT].Rollover,
         gCombatWindowHelp[COMBAT_HELP_WAIT].RightClick, true);
     b->set_hotkey(KEYCODE_W);
     Widgets.push_back(b);
 
-    b = new button(747, 5, 48, 36,
-        TCombatWindow::COMBAT_DEFEND_ID, "icm007.def");
+    b = combatButton(bar.defend,TCombatWindow::COMBAT_DEFEND_ID,"icm007.def",bar.extended);
     b->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_DEFEND].Rollover,
         gCombatWindowHelp[COMBAT_HELP_DEFEND].RightClick, true);
@@ -157,97 +206,197 @@ void type_combat_sub_window::DisableAllButtons()
     gpWindowManager->UpdateScreen(X, Y, Width, Height);
 }
 
-// The ribbon uses the normal combat-log background, native 32px creature
-// portraits, game player palette and the same selection color as other
-// creature choice interfaces. It has no independently styled hover state.
+// A queue entry is a native army portrait and a separate amount field.
+// Extended mode uses the original large portrait artwork scaled to fit;
+// compact mode uses small creature sprites with the amount beside them.
 class TCombatQueueWidget : public bitmapBorder {
     struct Entry {
         const army* stack;
-        i32 type, count, player;
+        i32 type, count, player, round;
         bool current;
         bool operator==(const Entry& b) const {
-            return stack==b.stack && type==b.type && count==b.count && player==b.player && current==b.current;
+            return stack==b.stack && type==b.type && count==b.count && player==b.player
+                && round==b.round && current==b.current;
         }
     };
+    struct Raster {
+        CSprite* sprite;
+        i32 frame,width,height;
+        std::vector<queuecard::Pixel> pixels;
+    };
+    const bool extended;
     CSprite* portraits;
+    CSprite* flags;
+    CSprite* cardSkin;
     font* countFont;
+    font* roundFont;
     std::vector<Entry> entries;
+    mutable std::vector<Raster> rasters; // native sprite raster cached for the life of this bar
     i32 page = 0;
-public:
-    TCombatQueueWidget()
-        : bitmapBorder(battlequeue::logX, battlequeue::logY-COMBAT_AREA_HEIGHT,
-                       battlequeue::logWidth,battlequeue::logHeight,TCombatWindow::COMBAT_QUEUE_ID,
-                       "cRollovr.pcx",widget::BITMAP_BORDER),
-          portraits(ResourceManager::GetSprite("cprsmall.def")),
-          countFont(ResourceManager::GetFont("tiny.fnt"))
-    {
-        status &= ~(WIDGET_ACTIVE | WIDGET_DRAWN);
+    bool showCards=false;
+
+    queuecard::Cards Cards() const { return queuecard::cards(extended,static_cast<i32>(entries.size()),page); }
+    queuecard::Rect absolute(queuecard::Rect rect) const {
+        rect.x+=parentWindow->x; rect.y+=parentWindow->y;
+        return rect;
     }
+    // Render through the genuine DrawInterface decoder/palette. Two different
+    // initial pixels let us recover transparency exactly even if an opaque
+    // sprite pixel happens to equal one sentinel. Reconstruction is needed
+    // only when the actual native frame does not fit the allocated pane.
+    const Raster& Rasterize(CSprite* sprite,i32 frame,i32 w,i32 h) const {
+        for (const auto& raster:rasters)
+            if (raster.sprite==sprite && raster.frame==frame && raster.width==w && raster.height==h)
+                return raster;
+        const auto size=static_cast<size_t>(w)*h;
+        std::vector<u16> a(size,0),b(size,0xffff);
+        sprite->DrawInterface(frame,0,0,w,h,a.data(),0,0,w,h,w*2,false);
+        sprite->DrawInterface(frame,0,0,w,h,b.data(),0,0,w,h,w*2,false);
+        Raster raster{sprite,frame,w,h,{}};
+        raster.pixels.reserve(size);
+        for (size_t i=0;i<size;++i) raster.pixels.push_back({a[i],a[i]==b[i]});
+        rasters.push_back(std::move(raster));
+        return rasters.back();
+    }
+    void DrawIcon(CSprite* sprite,i32 frame,queuecard::Rect box,Bitmap16Bit* screen,
+                  i32 sharedW=0,i32 sharedH=0) const {
+        if (!sprite || frame<0 || frame>=sprite->GetNumFrames()) return;
+        const CSpriteFrame* real=sprite->GetFrame(0,frame);
+        const i32 w=sharedW>0?sharedW:real->GetWidth(),h=sharedH>0?sharedH:real->GetHeight();
+        const auto dest=queuecard::fit({0,0,w,h},box);
+        if (dest.width<=0 || dest.height<=0) return;
+        if (dest.width==w && dest.height==h) {
+            sprite->DrawInterface(frame,0,0,w,h,screen,dest.x,dest.y,false);
+        } else {
+            const auto& raster=Rasterize(sprite,frame,w,h);
+            queuecard::scaleCoverage(w,h,dest,[&](i32 x,i32 y){return raster.pixels[y*w+x];},
+                [&](i32 x,i32 y){return *screen->GetMap(x,y);},
+                [&](i32 x,i32 y,u16 c){*screen->GetMap(x,y)=c;});
+        }
+    }
+    void DrawCard(queuecard::Rect box,Bitmap16Bit* screen,bool current) const {
+        const i32 frame=nativeskin::frameOrDefault(current?button::eButtonHighlighted:button::eButtonNormal,
+            button::eButtonNormal,cardSkin->GetNumFrames());
+        if (frame<0) return;
+        nativeskin::forEachSlice({0,0,cardSkin->GetWidth(),cardSkin->GetHeight()},
+            {box.x,box.y,box.width,box.height},3,3,[&](nativeskin::Rect src,nativeskin::Rect dst){
+                cardSkin->DrawInterface(frame,src.x,src.y,src.width,src.height,screen,dst.x,dst.y,false);
+            });
+    }
+    bool Text(font* face,const char* text,queuecard::Rect box,Bitmap16Bit* screen,font::TColor color) const {
+        if (box.width<=0 || box.height<face->fs.height || face->LongestLineWidth(text)>box.width) return false;
+        const u32 justify=font::CENTER_JUSTIFIED | (face->fs.height<=box.height?font::VERT_CENTER_JUSTIFIED:0);
+        face->DrawBoundedString(text,screen,box.x,box.y,box.width,box.height,color,justify);
+        return true;
+    }
+public:
+    explicit TCombatQueueWidget(bool tall)
+        : bitmapBorder(queuecard::layout(tall).queue.x,queuecard::layout(tall).queue.y-COMBAT_AREA_HEIGHT,
+                       queuecard::layout(tall).queue.width,queuecard::layout(tall).queue.height,
+                       TCombatWindow::COMBAT_QUEUE_ID,"cRollovr.pcx",widget::BITMAP_BORDER),
+          extended(tall),portraits(ResourceManager::GetSprite(tall?"twcrport.def":"cprsmall.def")),
+          flags(ResourceManager::GetSprite("itgflags.def")),cardSkin(ResourceManager::GetSprite("OvButn3.def")),
+          countFont(ResourceManager::GetFont("tiny.fnt")),roundFont(ResourceManager::GetFont("medfont.fnt"))
+    { status &= ~(WIDGET_ACTIVE | WIDGET_DRAWN); }
     ~TCombatQueueWidget() override {
-        ResourceManager::Dispose(portraits);
-        ResourceManager::Dispose(countFont);
+        ResourceManager::Dispose(portraits); ResourceManager::Dispose(flags);
+        ResourceManager::Dispose(cardSkin); ResourceManager::Dispose(countFont); ResourceManager::Dispose(roundFont);
     }
     bool Refresh() {
         std::vector<Entry> next;
-        for (const army* stack : gpCombatManager->BuildTurnQueue())
-            next.push_back({stack,stack->armyType,stack->numTroops,
-                gpCombatManager->iPlayer[stack->get_controlling_side()],gpCombatManager->IsTurnQueueCurrent(stack)});
-        if (next == entries) return false;
-        if (next.empty() || entries.empty() || next.front().stack != entries.front().stack)
-            page=0;
+        auto append=[&](const army* stack,bool future) {
+            const i32 count=stack->numTroopsToShowOverride!=army::NO_TROOP_COUNT_OVERRIDE
+                ? stack->numTroopsToShowOverride : stack->numTroops;
+            const i32 side=future && stack->get_spell_time(eSpellHypnotize)==1
+                ? stack->group : stack->get_controlling_side();
+            next.push_back({stack,stack->armyType,count,gpCombatManager->iPlayer[side],0,
+                !future && gpCombatManager->IsTurnQueueCurrent(stack)});
+        };
+        const auto current=gpCombatManager->BuildTurnQueue();
+        for (const army* stack:current) append(stack,false);
+        if (!current.empty()) {
+            const auto future=gpCombatManager->BuildNextRoundQueue();
+            if (!future.empty()) {
+                next.push_back({nullptr,0,0,-1,gpCombatManager->BattleQueueNextRoundNumber(),false});
+                for (const army* stack:future) append(stack,true);
+            }
+        }
+        if (next==entries) return false;
+        if (next.empty() || entries.empty() || next.front().stack!=entries.front().stack) page=0;
         entries=std::move(next);
-        page=battlequeue::pageStart(page,static_cast<i32>(entries.size()));
+        page=queuecard::pageStart(extended,page,static_cast<i32>(entries.size()));
         return true;
     }
     bool Empty() const { return entries.empty(); }
+    void SetVisibleCards(bool show) { showCards=show; }
     bool Previous() const { return page>0; }
-    bool Next() const { return page+battlequeue::visibleSlots<static_cast<i32>(entries.size()); }
+    bool Next() const { return page+queuecard::maxSlots(extended)<static_cast<i32>(entries.size()); }
     bool Scroll(i32 delta) {
-        const i32 next=battlequeue::pageStart(page+delta*battlequeue::visibleSlots,static_cast<i32>(entries.size()));
+        const i32 next=queuecard::pageStart(extended,page+delta*queuecard::maxSlots(extended),static_cast<i32>(entries.size()));
         if (next==page) return false;
-        page=next;
-        return true;
+        page=next; return true;
     }
     const army* ArmyAt(i32 sx,i32 sy) const {
-        const i32 slot=battlequeue::slotAt(sx-parentWindow->x,sy-parentWindow->y);
-        if (!(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
-        const Entry& entry=entries[page+slot];
-        // An army slot may have been killed/reused since the last visual
-        // frame; never reveal a newly summoned stack through a stale icon.
-        return entry.stack->armyType==entry.type && entry.stack->numTroops>0
-            && !entry.stack->Is(creatureDead) ? entry.stack : nullptr;
+        const i32 slot=queuecard::slotAt(Cards(),sx-parentWindow->x,sy-parentWindow->y);
+        if (!showCards || !(status&WIDGET_DRAWN) || slot<0 || page+slot>=static_cast<i32>(entries.size())) return nullptr;
+        const Entry& e=entries[page+slot];
+        return e.stack && e.stack->armyType==e.type && e.stack->numTroops>0
+            && !e.stack->Is(creatureDead) ? e.stack : nullptr;
     }
     void Draw() const override {
         if (!(status&WIDGET_DRAWN)) return;
         Bitmap16Bit* screen=gpWindowManager->screenBitmap;
-        const i32 dx=parentWindow->x+x,dy=parentWindow->y+y;
-        // Exactly the same opaque background copy as bitmapBackedTextWidget.
-        borderBitmap->Draw(0,0,std::min<i32>(borderBitmap->GetWidth(),width),
-            std::min<i32>(borderBitmap->GetHeight(),height),screen,dx,dy,false);
-        for (i32 i=0; i<battlequeue::visibleSlots && page+i<static_cast<i32>(entries.size()); ++i) {
-            const Entry& e=entries[page+i];
-            const i32 px=dx+i*battlequeue::cellWidth;
-            const i32 frame=e.type+CREATURE_PORTRAIT_FIRST_FRAME;
-            const i32 size=battlequeue::iconSize;
-            const i32 countH=std::min(size/2,countFont->fs.height+1);
-            if (frame>=0 && frame<portraits->GetNumFrames()) {
-                const i32 w=std::min(size,portraits->GetWidth()),h=std::min(size,portraits->GetHeight());
-                portraits->DrawInterface(frame,0,0,w,h,screen,px,dy,false);
-            } else {
-                countFont->DrawBoundedString(e.stack->GetName(),screen,px+1,dy+1,size-2,size-countH-2,
-                    font::PRIMARY,font::CENTER_JUSTIFIED);
+        drawFittedNativeBitmap(borderBitmap,screen,{parentWindow->x+x,parentWindow->y+y,width,height},3,3);
+        if (!showCards) return;
+        const auto cards=Cards();
+        for (i32 i=0;i<cards.count;++i) {
+            const Entry& e=entries[cards.start+i];
+            const auto card=absolute(cards.card(i));
+            DrawCard(card,screen,e.current);
+            if (!e.stack) {
+                char number[16]; std::snprintf(number,sizeof(number),"%d",e.round);
+                if (extended) {
+                    Text(countFont,language::Tr("combat.queue.round"),{card.x+2,card.y+3,card.width-4,14},screen,font::HEADING);
+                    const queuecard::Rect roundBox{card.x+2,card.y+17,card.width-4,24};
+                    if (!Text(roundFont,number,roundBox,screen,font::HEADING))
+                        Text(countFont,number,roundBox,screen,font::HEADING);
+                    const queuecard::Rect forecastBox{card.x+2,card.y+42,card.width-4,15};
+                    if (!Text(countFont,language::Tr("combat.queue.forecast"),forecastBox,screen,font::PRIMARY))
+                        Text(countFont,"~",forecastBox,screen,font::PRIMARY);
+                } else {
+                    const queuecard::Rect forecastBox{card.x+2,card.y+2,card.width-4,12};
+                    if (!Text(countFont,language::Tr("combat.queue.forecast"),forecastBox,screen,font::HEADING))
+                        Text(countFont,"~",forecastBox,screen,font::HEADING);
+                    Text(countFont,number,{card.x+2,card.y+16,card.width-4,13},screen,font::PRIMARY);
+                }
+                continue;
             }
-            const u16 color=e.player>=0 && e.player<kNumPlayers
-                ? gPlayerPalette->Palette[e.player*32+16] : gGamePalette->Palette[0];
-            screen->FillRect(px+1,dy+size-countH,size-2,countH-1,color);
+            const i32 frame=e.type+CREATURE_PORTRAIT_FIRST_FRAME;
+            const auto pane=absolute(cards.portrait(i));
+            if (frame>=0 && frame<portraits->GetNumFrames()) {
+                DrawIcon(portraits,frame,pane,screen);
+                if (extended && e.current) {
+                    const CSpriteFrame* real=portraits->GetFrame(0,frame);
+                    DrawIcon(portraits,CREATURE_PORTRAIT_SELECTION_FRAME,pane,screen,real->GetWidth(),real->GetHeight());
+                }
+            } else {
+                Text(countFont,e.stack->GetName(),pane,screen,font::PRIMARY);
+            }
             char number[16];
-            std::snprintf(number,sizeof(number),"%d",e.count);
-            if (countFont->LongestLineWidth(number)<=size-2)
-                countFont->DrawBoundedString(number,screen,px+1,dy+size-countH,size-2,countH-1,
-                    font::WHITE,font::CENTER_JUSTIFIED
-                    | (countFont->fs.height<=countH-1 ? font::VERT_CENTER_JUSTIFIED : 0));
-            if (e.current)
-                screen->FrameRect(px,dy,size,size,gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
+            if (e.count<STACK_COUNT_ABBREVIATION_THRESHOLD) std::snprintf(number,sizeof(number),"%d",e.count);
+            else std::snprintf(number,sizeof(number),"%dk",e.count/1000);
+            bool flag=e.player>=0 && e.player<kNumPlayers && e.player<flags->GetNumFrames();
+            if (extended && flag && countFont->LongestLineWidth(number)>cards.countBox(i,true).width)
+                flag=false; // amount must not run into the flag or adjacent card
+            const auto amountBox=absolute(cards.countBox(i,flag));
+            if (countFont->LongestLineWidth(number)>amountBox.width && e.count>=1000)
+                std::snprintf(number,sizeof(number),"%dk",e.count/1000);
+            if (countFont->LongestLineWidth(number)>amountBox.width && e.count>=1000000)
+                std::snprintf(number,sizeof(number),"%dm",e.count/1000000);
+            if (flag) DrawIcon(flags,e.player,absolute(cards.flagBox(i)),screen);
+            Text(countFont,number,amountBox,screen,font::WHITE);
+            if (!extended && e.current && cardSkin->GetNumFrames()<=button::eButtonHighlighted)
+                screen->FrameRect(card.x,card.y,card.width,card.height,gGamePalette->Palette[coloredBorderFrame::SELECTION_COLOR]);
         }
     }
 };
@@ -259,18 +408,21 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
 {
     std::vector<widget*> new_widgets;
 
-    m_rolloverWidget = new bitmapBackedTextWidget(214, 7, 400, 32, "",
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    m_extended=bar.extended;
+    m_rolloverWidget = new bitmapBackedTextWidget(bar.log.x,bar.log.y-COMBAT_AREA_HEIGHT,bar.log.width,bar.log.height,"",
         "smalfont.fnt", "cRollovr.pcx", font::PRIMARY,
         TCombatWindow::COMBAT_ROLLOVER_ID,
         font::CENTER_JUSTIFIED, widget::TEXT_WIDGET);
     m_rolloverWidget->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].Rollover,
         gCombatWindowHelp[COMBAT_HELP_ROLLOVER].RightClick, true);
+    if (bar.extended) m_rolloverWidget->SetFittedBackground(3,3);
     new_widgets.push_back(m_rolloverWidget);
-    m_queueWidget = new TCombatQueueWidget();
+    m_queueWidget = new TCombatQueueWidget(bar.extended);
     new_widgets.push_back(m_queueWidget);
 
-    m_logScrollUpButton = new type_func_button(624, 5, 18, 17,
+    m_logScrollUpButton = new type_func_button(bar.logUp.x,bar.logUp.y-COMBAT_AREA_HEIGHT,bar.logUp.width,bar.logUp.height,
         TCombatWindow::COMBAT_LOG_SCROLL_UP_ID,
         "ComSlide.def", TCombatWindow::scroll_up);
     m_logScrollUpButton->set_help_text(
@@ -280,7 +432,7 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
     m_logScrollUpButton->set_hotkey(KEYCODE_UP);
     new_widgets.push_back(m_logScrollUpButton);
 
-    m_logScrollDownButton = new type_func_button(624, 24, 18, 17,
+    m_logScrollDownButton = new type_func_button(bar.logDown.x,bar.logDown.y-COMBAT_AREA_HEIGHT,bar.logDown.width,bar.logDown.height,
         TCombatWindow::COMBAT_LOG_SCROLL_DOWN_ID,
         "ComSlide.def", TCombatWindow::scroll_down,
         SLIDER_INCREASE_FRAME, SLIDER_INCREASE_PRESSED);
@@ -290,6 +442,21 @@ TCombatControlSubWindow::TCombatControlSubWindow(heroWindow* parent)
     m_logScrollDownButton->set_hotkey(KEYCODE_DOWN);
     m_logScrollDownButton->set_disabled_frame(SLIDER_INCREASE_PRESSED);
     new_widgets.push_back(m_logScrollDownButton);
+
+    if (bar.extended) {
+        placeNativeControl(m_logScrollUpButton,bar.logUp);
+        placeNativeControl(m_logScrollDownButton,bar.logDown);
+        m_queueUpButton=new type_func_button(bar.queueUp.x,bar.queueUp.y-COMBAT_AREA_HEIGHT,bar.queueUp.width,bar.queueUp.height,
+            TCombatWindow::COMBAT_QUEUE_PREV_ID,"ComSlide.def",TCombatWindow::queue_previous);
+        m_queueDownButton=new type_func_button(bar.queueDown.x,bar.queueDown.y-COMBAT_AREA_HEIGHT,bar.queueDown.width,bar.queueDown.height,
+            TCombatWindow::COMBAT_QUEUE_NEXT_ID,"ComSlide.def",TCombatWindow::queue_next,
+            SLIDER_INCREASE_FRAME,SLIDER_INCREASE_PRESSED);
+        placeNativeControl(m_queueUpButton,bar.queueUp);
+        placeNativeControl(m_queueDownButton,bar.queueDown);
+        m_queueUpButton->set_disabled_frame(SLIDER_DECREASE_PRESSED);
+        m_queueDownButton->set_disabled_frame(SLIDER_INCREASE_PRESSED);
+        new_widgets.push_back(m_queueUpButton); new_widgets.push_back(m_queueDownButton);
+    }
 
     for (std::vector<widget*>::iterator it = new_widgets.begin(); it != new_widgets.end(); ++it) {
         Widgets.push_back(*it);
@@ -309,9 +476,10 @@ TCombatControlSubWindow::~TCombatControlSubWindow()
 
 void TCombatControlSubWindow::UpdateScrollButtons()
 {
-    const bool up = m_queueVisible ? m_queueWidget->Previous() : m_logVisible && m_logStart>0;
-    const bool down = m_queueVisible ? m_queueWidget->Next() : m_logVisible && m_logStart+2<m_logCount;
+    const bool up = !m_extended && m_queueVisible ? m_queueWidget->Previous() : m_logVisible && m_logStart>0;
+    const bool down = !m_extended && m_queueVisible ? m_queueWidget->Next() : m_logVisible && m_logStart+2<m_logCount;
     auto mark = [&](type_func_button* arrow,bool enable) {
+        if (!arrow) return;
         const bool was=(arrow->status & widget::WIDGET_DIMMED)==0;
         if (enable) arrow->status &= ~widget::WIDGET_DIMMED;
         else arrow->status |= widget::WIDGET_DIMMED;
@@ -319,6 +487,8 @@ void TCombatControlSubWindow::UpdateScrollButtons()
     };
     mark(m_logScrollUpButton,up);
     mark(m_logScrollDownButton,down);
+    mark(m_queueUpButton,m_queueVisible&&m_queueWidget->Previous());
+    mark(m_queueDownButton,m_queueVisible&&m_queueWidget->Next());
 }
 
 void TCombatControlSubWindow::set_rollover_buttons(i32 start, i32 count)
@@ -341,35 +511,45 @@ void TCombatControlSubWindow::RefreshQueue(bool wantQueue,bool wantLog,bool upda
 {
     if (wantQueue && m_queueWidget->Refresh()) m_queueDirty=true;
     const bool queueVisible=wantQueue && !m_queueWidget->Empty();
-    const bool logVisible=wantLog && !queueVisible;
+    // On the real taller canvas the status/log and queue are separate.
+    // Compact mode explicitly falls back to alternating the same region.
+    const bool logVisible=wantLog && (m_extended || !queueVisible);
     if (queueVisible!=m_queueVisible || logVisible!=m_logVisible) m_queueDirty=true;
     m_queueVisible=queueVisible;
     m_logVisible=logVisible;
-    if (queueVisible) m_queueWidget->status |= widget::WIDGET_DRAWN;
+    m_queueWidget->SetVisibleCards(queueVisible);
+    if (m_extended || queueVisible) m_queueWidget->status |= widget::WIDGET_DRAWN;
     else m_queueWidget->status &= ~widget::WIDGET_DRAWN;
     if (logVisible) m_rolloverWidget->status |= widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE;
     else m_rolloverWidget->status &= ~(widget::WIDGET_DRAWN|widget::WIDGET_ACTIVE);
     UpdateScrollButtons();
     if (!m_queueDirty || !update) return;
-    // The original chat edit owns this area while typing. Never paint
-    // queue or log pixels over it.
-    if (m_queueVisible) m_queueWidget->Draw();
-    else if (m_logVisible) m_rolloverWidget->Draw();
+    if (m_extended || m_queueVisible) m_queueWidget->Draw();
+    // Do not paint the log over the independently owned chat field.
+    if (m_logVisible) m_rolloverWidget->Draw();
     m_logScrollUpButton->Draw();
     m_logScrollDownButton->Draw();
-    gpWindowManager->UpdateScreen(battlequeue::logX+ParentWindow->x,
-        COMBAT_AREA_HEIGHT+ParentWindow->y, 642-battlequeue::logX, SCREEN_HEIGHT-COMBAT_AREA_HEIGHT);
+    if (m_queueUpButton) m_queueUpButton->Draw();
+    if (m_queueDownButton) m_queueDownButton->Draw();
+    const auto bar=queuecard::layout(m_extended);
+    const i32 left=std::min(bar.queue.x,bar.log.x),right=bar.logUp.x+bar.logUp.width;
+    gpWindowManager->UpdateScreen(left+ParentWindow->x,bar.bar.y+ParentWindow->y,right-left,bar.bar.height);
     m_queueDirty=false;
 }
 
 bool TCombatControlSubWindow::ScrollQueue(i32 delta)
 {
-    if (!m_queueVisible) return false;
-    if (m_queueWidget->Scroll(delta)) {
-        m_queueDirty=true;
-        RefreshQueue(true,true,true);
-    }
+    if (m_extended || !m_queueVisible) return false;
+    PageQueue(delta);
     return true;
+}
+
+void TCombatControlSubWindow::PageQueue(i32 delta)
+{
+    if (m_queueVisible && m_queueWidget->Scroll(delta)) {
+        m_queueDirty=true;
+        RefreshQueue(true,m_logVisible,true);
+    }
 }
 
 const army* TCombatControlSubWindow::QueueArmyAt(i32 x,i32 y) const
@@ -388,17 +568,16 @@ TCombatPlacementSubWindow::TCombatPlacementSubWindow(heroWindow* parent)
     std::vector<widget*> new_widgets;
 
     // Ending placement uses the same number as DIALOG_RETURN_OK.
-    widget* new_widget = new button(213, 4, 198, 36,
-        TCombatWindow::COMBAT_PLACEMENT_NEXT_ID, "ICM011.def",
-        button::eButtonNormal, button::eButtonSelected, false, KEYCODE_SPACE);
+    const auto bar=queuecard::layout(parent->height>SCREEN_HEIGHT);
+    widget* new_widget = combatButton(bar.placementNext,TCombatWindow::COMBAT_PLACEMENT_NEXT_ID,"ICM011.def",bar.extended,
+        button::eButtonNormal,button::eButtonSelected,KEYCODE_SPACE);
     new_widget->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_PLACEMENT_NEXT].Rollover,
         gCombatWindowHelp[COMBAT_HELP_PLACEMENT_NEXT].RightClick, true);
     new_widgets.push_back(new_widget);
 
-    new_widget = new button(419, 4, 198, 36,
-        TCombatWindow::COMBAT_END_PLACEMENT_ID, "ICM012.def",
-        button::eButtonNormal, button::eButtonSelected, false, KEYCODE_ENTER);
+    new_widget = combatButton(bar.placementEnd,TCombatWindow::COMBAT_END_PLACEMENT_ID,"ICM012.def",bar.extended,
+        button::eButtonNormal,button::eButtonSelected,KEYCODE_ENTER);
     new_widget->set_help_text(
         gCombatWindowHelp[COMBAT_HELP_END_PLACEMENT].Rollover,
         gCombatWindowHelp[COMBAT_HELP_END_PLACEMENT].RightClick, true);

@@ -1,4 +1,5 @@
 #include <string.h>
+#include "nativebitmap.h"
 
 #include "textntry.h"
 
@@ -377,9 +378,13 @@ void textEntryWidget::Draw() const
         return;
 
     if (textBack) {
-        textBack->Draw(0, 0, textWidth, textHeight,
-            gpWindowManager->screenBitmap,
-            parentWindow->x + x, parentWindow->y + y, false);
+        if (m_backgroundEdgeX>=0 && m_backgroundEdgeY>=0)
+            drawFittedNativeBitmap(textBack,gpWindowManager->screenBitmap,
+                {parentWindow->x+x,parentWindow->y+y,width,height},m_backgroundEdgeX,m_backgroundEdgeY);
+        else
+            textBack->Draw(0, 0, textWidth, textHeight,
+                gpWindowManager->screenBitmap,
+                parentWindow->x + x, parentWindow->y + y, false);
     } else if (saveBack) {
         if (!saveBack->IsSaved())
             SaveBackground();

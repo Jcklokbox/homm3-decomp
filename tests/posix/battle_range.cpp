@@ -4,6 +4,7 @@
 #include "cmbtmgr.h"
 #include "findpath.h"
 #include "army.h"
+#include "battlequeue.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -68,6 +69,61 @@ CombatMovementRange preview(combatManager& cm,army& a,int viewer)
 int count(const bool* marks)
 {
     return static_cast<int>(std::count(marks,marks+COMBAT_GRID_CELLS,true));
+}
+
+// Compare the *production* read-only projection with the real ResetRound()
+// on isolated armies, not on the live preview's units. No assets or audio:
+// there is no poison, vanishing stack or spell whose expiry runs effects.
+void nextRoundEffects(combatManager& cm)
+{
+    cm.InPlacementPhase=false;
+    unsigned cases=0;
+    for (bool siege:{false,true})
+      for (int prayer:{0,1,2,-1})
+      for (int haste:{0,1,2,-1})
+      for (int slow:{0,1,2,-1})
+      for (int blind:{0,1,2,-1})
+      for (int stone:{0,1,2,-1})
+      for (int paralyze:{0,1,2,-1}) {
+        army a;
+        a.armyType=eCreaturePikeman;
+        a.numTroops=1;
+        a.sMonInfo.attributes=creatureMorale|creatureWaiting|creatureDone
+            |(siege ? static_cast<u32>(creatureSiegeWeapon) : 0u);
+        a.sMonInfo.speed=11; a.sMonInfo.attackSkill=11; a.sMonInfo.defenseSkill=11;
+        a.prayerBonus=2; a.tailwindBonus=3; a.slowPenalty=0.5f;
+        a.origWalkCycleTime=60; a.sMonFrameInfo.iWalkCycleTime=90;
+        a.numSpellInfluences=0;
+        a.iRoundsLeftBeforeVanish=-1;
+        std::memset(a.spellInfluence,0,sizeof(a.spellInfluence));
+        auto set=[&](SpellID spell,int duration) {
+            a.spellInfluence[spell]=duration;
+            if (duration!=0) {
+                ++a.numSpellInfluences;
+                a.SpellInfluenceQueue.push_back(spell);
+            }
+        };
+        set(eSpellPrayer,prayer); set(eSpellTailWind,haste); set(eSpellMuckAndMire,slow);
+        set(eSpellBlind,blind); set(eSpellStoneGaze,stone); set(eSpellParalyze,paralyze);
+        battlequeue::Unit u{};
+        u.speed=a.GetSpeed();
+        u.morale=u.waiting=u.done=u.reset=true;
+        u.siege=siege; u.incapacitated=a.IsIncapacitated();
+        const auto oldAttrs=a.sMonInfo.attributes;
+        const auto oldSpeed=a.sMonInfo.speed;
+        const auto oldSpells=a.SpellInfluenceQueue;
+        const auto projected=battlequeue::projectedUnit(a,u);
+        check(a.sMonInfo.attributes==oldAttrs && a.sMonInfo.speed==oldSpeed
+            && a.SpellInfluenceQueue==oldSpells && a.numTroops==1,
+            "next-round preview must not modify the source army");
+        a.ResetRound();
+        check(projected.speed==a.GetSpeed() && projected.incapacitated==a.IsIncapacitated()
+            && projected.morale==a.Is(creatureMorale) && projected.waiting==a.Is(creatureWaiting)
+            && projected.done==a.Is(creatureDone) && projected.reset==a.was_reset_this_round()
+            && !projected.dead, "projection equals actual deterministic round reset");
+        ++cases;
+      }
+    std::printf("Next-round actual ResetRound parity: %u speed/status/expiry combinations\n",cases);
 }
 }
 
@@ -155,6 +211,7 @@ int main()
         range=preview(*cm,gateMover,side);
         check(range.anchors[gate]==(side==COMBAT_ATTACKER),"hypnotized stack uses controlling side for gate");
     }
+    nextRoundEffects(*cm);
     gpCombatManager=nullptr; gpSearchArray=nullptr;
     std::puts("Battle range actual search: walk, fly, wide, bind, blindness, quicksand visibility, gate and live-state isolation passed");
 }

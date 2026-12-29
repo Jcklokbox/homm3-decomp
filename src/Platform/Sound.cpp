@@ -180,6 +180,33 @@ void endSample(Sample sample)
     sample->stopped = false;
 }
 
+void releaseSample(Sample sample)
+{
+    if (!sample)
+        return;
+    endSample(sample);
+    delete sample;
+}
+
+bool sampleOutputActive(Sample sample)
+{
+    return sample && audio::outputActive(sample->voice);
+}
+
+void pauseSampleOutput(Sample sample, bool paused)
+{
+    if (sample)
+        audio::pauseOutput(sample->voice, paused);
+}
+
+void setSampleOutputVolume(Sample sample, i32 volume)
+{
+    if (!sample)
+        return;
+    sample->volume = volume;
+    audio::setOutputVolume(sample->voice, gain(volume));
+}
+
 i32 sampleStatus(Sample sample)
 {
     if (!sample)

@@ -44,6 +44,11 @@ void PLATFORM_CALL startSample(Sample sample);
 void PLATFORM_CALL pauseSample(Sample sample);
 void PLATFORM_CALL resumeSample(Sample sample);
 void PLATFORM_CALL endSample(Sample sample);
+// Dedicated, non-pooled cues may sequence on output rather than game time.
+void PLATFORM_CALL releaseSample(Sample sample);
+bool PLATFORM_CALL sampleOutputActive(Sample sample);
+void PLATFORM_CALL pauseSampleOutput(Sample sample, bool paused);
+void PLATFORM_CALL setSampleOutputVolume(Sample sample, i32 volume);
 
 // Null if the file cannot be played.
 Music PLATFORM_CALL openMusic(SoundDevice device, const char* path);

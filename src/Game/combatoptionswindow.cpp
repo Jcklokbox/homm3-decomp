@@ -15,6 +15,7 @@
 #include "misc.h"
 #include "mousemgr.h"
 #include "prefs.h"
+#include "resourcemanager.h"
 #include "sample.h"
 #include "soundmgr.h"
 #include "terrain.h"
@@ -26,184 +27,185 @@
 // The callback uses this pointer only while the dialog is open.
 static TCombatOptionsWindow* g_combatOptionsScreen;
 
+namespace {
+namespace layout = combatoptionslayout;
+
+const char* fittingFont(const char* text, layout::Rect rect, const char* preferred)
+{
+    const char* candidates[] = {preferred, "smalfont.fnt", "tiny.fnt"};
+    for (const char* name : candidates) {
+        font* face = ResourceManager::GetFont(name);
+        const bool fits = face && face->fs.height <= rect.height
+            && face->LongestLineWidth(text) <= rect.width;
+        ResourceManager::Dispose(face);
+        if (fits)
+            return name;
+    }
+    return "tiny.fnt";
+}
+
+textWidget* caption(layout::Rect rect, const char* text, const char* preferred,
+                    font::TColor color, u32 justification)
+{
+    const char* name = fittingFont(text, rect, preferred);
+    auto* label = new textWidget(rect.x, rect.y, rect.width, rect.height, text,
+        name, color, NO_WIDGET_ID, justification);
+    if (label->Font->fs.height > rect.height)
+        label->Justify &= ~font::VERT_CENTER_JUSTIFIED;
+    label->status &= ~widget::WIDGET_ACTIVE;
+    return label;
+}
+
+// Keep the localized stock DEF pixels, but do not let placement metadata
+// from the original window move a button back onto another control.
+button* nativeButton(layout::Rect slot, i32 id, const char* asset, i32 normal,
+                     i32 selected, i32 key, const char* fallbackCaption = nullptr)
+{
+    auto* item = new button();
+    item->initialize(slot.x, slot.y, slot.width, slot.height, id, asset,
+        normal, selected, false, key, widget::BUTTON);
+    const i32 w = item->GetRealWidth(), h = item->GetRealHeight();
+    const auto envelope = fallbackCaption ? layout::actionEnvelope(slot) : slot;
+    if (layout::fitsSprite(envelope, w, h)) {
+        const auto actual = layout::centeredSprite(slot, w, h);
+        item->x = actual.x; item->y = actual.y;
+        item->width = actual.width; item->height = actual.height;
+        return item;
+    }
+    // If a nonstandard language pack replaces a text-bearing DEF with an
+    // unusually large one, never crop its inscription or overlap controls.
+    // Fall back to the same native caption button used for Graphics.
+    if (fallbackCaption) {
+        delete item;
+        auto* text = new textButton(slot.x, slot.y, slot.width, slot.height,
+            id, "OvButn3.def", fallbackCaption, "smalfont.fnt",
+            0, 1, false, key, widget::BUTTON, font::HEADING);
+        text->SetFittedTextSkin(3, 3, "tiny.fnt");
+        return text;
+    }
+    // The three speed controls contain glyphs, not translated inscriptions.
+    item->SetFittedSkin(3, 3);
+    return item;
+}
+}
+
 TCombatOptionsWindow::TCombatOptionsWindow()
-    : heroWindow(combatoptionslayout::x, combatoptionslayout::y,
-                 combatoptionslayout::width, combatoptionslayout::height,
-                 SAVEBACK | DROP_SHADOW),
+    : TDialogBox(layout::x, layout::y, layout::width, layout::height,
+                 SAVEBACK | DROP_SHADOW, layout::frameFirstId),
       bPrefsChanged(false)
 {
     g_combatOptionsScreen = this;
-    Widgets.reserve(NWIDGETS);
-
-    // Retain the original content and fit only its native bottom band.
-    namespace layout = combatoptionslayout;
-    const auto top = layout::backgroundTop;
-    auto* backgroundBorder = new bitmapBorder(
-        top.x, top.y, top.width, top.height, BACKGROUND_ID, "comopbck.pcx", widget::BITMAP_BORDER);
+    // Preserve the existing options-window backdrop/modal behavior. The
+    // reusable dialog skin is visual only, not a normal-message-box mode.
+    type &= ~MESSAGE_BOX;
+    const auto skinCount = Widgets.size();
+    Widgets.reserve(skinCount + NWIDGETS + 8);
     const i32 color = gpCombatManager->iPlayer[gpCombatManager->currControl];
-    backgroundBorder->SetPlayerPaletteColors(color);
-    Widgets.push_back(backgroundBorder);
+    const bool playerColor = color >= 0 && color < kNumPlayers;
+    if (playerColor)
+        for (i32 id = beginID; id <= endID; ++id)
+            BroadcastMessage(MESSAGE_WIDGET, widget::WIDGET_SET_PLAYER_PALETTE_COLORS, id, color);
+    for (auto* item : Widgets)
+        item->status &= ~widget::WIDGET_ACTIVE;
 
-    const auto bottom = layout::backgroundBottom;
-    const auto source = layout::backgroundBottomSource;
-    auto* extendedBorder = new bitmapBorder(bottom.x, bottom.y, bottom.width, bottom.height,
-        NO_WIDGET_ID, "comopbck.pcx", widget::BITMAP_BORDER);
-    extendedBorder->SetFittedSource(source.x, source.y, source.width, source.height, 0, 8);
-    extendedBorder->SetPlayerPaletteColors(color);
-    Widgets.push_back(extendedBorder);
-
-    const auto queue = layout::queueCheck;
-    Widgets.push_back(new iconWidget(queue.x, queue.y, queue.width, queue.height,
-        QUEUE_ID, "sysopchk.def", gpCombatManager->mainWindow && gpCombatManager->mainWindow->QueueEnabled()));
-    const auto label = layout::queueLabel;
-    Widgets.push_back(new textWidget(label.x, label.y, label.width, label.height,
-        language::Tr("combat.queue"), "smalfont.fnt", font::PRIMARY, NO_WIDGET_ID,
-        font::VERT_CENTER_JUSTIFIED));
-    if (platform::graphicsSettingsAvailable()) {
-        const auto graphics = layout::graphics;
-        Widgets.push_back(MakeGraphicsSettingsButton(graphics.x, graphics.y,
-            graphics.width, graphics.height, GRAPHICS_ID));
+    // Insets and tracks are the original indexed combat-options bitmap.
+    // The full surrounding leather and corners are native dialog widgets,
+    // rather than stretched slices of the old red bottom border.
+    for (const auto& panel : layout::panels) {
+        const auto dst = panel.target;
+        const auto src = panel.source;
+        auto* inset = new bitmapBorder(dst.x, dst.y, dst.width, dst.height,
+            NO_WIDGET_ID, "comopbck.pcx", widget::BITMAP_BORDER);
+        inset->SetFittedSource(src.x, src.y, src.width, src.height, panel.edgeX, 0);
+        if (playerColor)
+            inset->SetPlayerPaletteColors(color);
+        inset->status &= ~widget::WIDGET_ACTIVE;
+        Widgets.push_back(inset);
     }
 
-    // Same native DEF controls and hotkeys as Adventure System Options.
-    // Disabled for network, replay, or other unsafe combat contexts.
-    const auto addAction = [&](i32 index, i32 id, const char* image, i32 hotkey) {
-        const auto rect = layout::action(index);
-        auto* action = new button(rect.x, rect.y, rect.width, rect.height,
-            id, image, 1, 0, false, hotkey);
-        Widgets.push_back(action);
+    const auto addCheck = [&](layout::Rect rect, i32 id, i32 frame = 0) {
+        Widgets.push_back(new iconWidget(rect.x, rect.y, rect.width, rect.height,
+            id, "sysopchk.def", frame));
     };
-    addAction(0, TMainMenu::LOAD_GAME_ID, "soload.def", KEYCODE_L);
-    addAction(1, TMainMenu::RESTART_ID, "sorstrt.def", KEYCODE_R);
-    addAction(2, TMainMenu::MAIN_MENU_ID, "somain.def", KEYCODE_M);
+    const auto addLabel = [&](layout::Rect rect, const char* text) {
+        Widgets.push_back(caption(rect, text, "medfont.fnt", font::PRIMARY,
+            font::VERT_CENTER_JUSTIFIED));
+    };
+    const auto addHeader = [&](layout::Rect rect, const char* text, const char* face = "medfont.fnt") {
+        Widgets.push_back(caption(rect, text, face, font::HEADING,
+            font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
+    };
 
-    // As in System Options, the pressed frame comes first in both images.
-    Widgets.push_back(new button(
-        246, 359, 100, 48, DEFAULT_ID, "codefaul.def", 1, 0));
+    // The HD-style grouping keeps Queue with the ordinary battle display
+    // checks and retains spellbook animation as a fifth native check.
+    const i32 leftIds[] = {VIEW_HEX_ID, MOVEMENT_SHADOW_ID, SHADOW_CURSOR_ID,
+        QUEUE_ID, ANIMATE_SPELLBOOK_ID};
+    const char* leftTexts[] = {(*GameText)[GENERAL_TEXT_VIEW_HEX_GRID],
+        (*GameText)[GENERAL_TEXT_MOVEMENT_SHADOW], (*GameText)[GENERAL_TEXT_CURSOR_SHADOW],
+        language::Tr("combat.queue"), (*GameText)[GENERAL_TEXT_SPELL_BOOK_ANIMATION]};
+    for (i32 row = 0; row < 5; ++row) {
+        addCheck(layout::leftCheck(row), leftIds[row], row == 3
+            && gpCombatManager->mainWindow && gpCombatManager->mainWindow->QueueEnabled());
+        addLabel(layout::leftLabel(row), leftTexts[row]);
+    }
 
-    button* accept = new button(
-        357, 359, 100, 48, DIALOG_RETURN_OK, "soretrn.def",
-        1, 0, false, KEYCODE_ENTER);
+    const i32 autoText[] = {GENERAL_TEXT_CREATURES, GENERAL_TEXT_SPELLS,
+        GENERAL_TEXT_CATAPULT, GENERAL_TEXT_COMBAT_BALLISTA_OPTION, GENERAL_TEXT_FIRST_AID_TENT};
+    for (i32 row = 0; row < 5; ++row) {
+        addCheck(layout::autoCheck(row), AUTO_CREATURES_ID + row);
+        addLabel(layout::autoLabel(row), (*GameText)[autoText[row]]);
+    }
+    addCheck(layout::infoCheck(0), CREATURE_INFO_STATS_ID);
+    addCheck(layout::infoCheck(1), CREATURE_INFO_SPELLS_ID);
+    addLabel(layout::infoLabel(0), (*GameText)[GENERAL_TEXT_ALL_STATISTICS]);
+    addLabel(layout::infoLabel(1), (*GameText)[GENERAL_TEXT_SPELLS_ONLY]);
+
+    addHeader(layout::title, (*GameText)[GENERAL_TEXT_COMBAT_OPTIONS], "bigfont.fnt");
+    addHeader(layout::autoHeader, (*GameText)[GENERAL_TEXT_AUTO_COMBAT_OPTIONS]);
+    addHeader(layout::creatureHeader, (*GameText)[GENERAL_TEXT_CREATURE_INFO]);
+    addHeader(layout::animationHeading, (*GameText)[GENERAL_TEXT_ANIMATION_SPEED]);
+    addHeader(layout::musicHeading, (*GameText)[GENERAL_TEXT_MUSIC_VOLUME]);
+    addHeader(layout::effectsHeading, (*GameText)[GENERAL_TEXT_EFFECTS_VOLUME]);
+
+    const char* speedAssets[] = {"sysopb9.def", "sysob10.def", "sysob11.def"};
+    for (i32 speed = 0; speed < 3; ++speed)
+        Widgets.push_back(nativeButton(layout::animationSpeed(speed),
+            ANIMATION_SPEED_0_ID + speed, speedAssets[speed], 0, 1, 0));
+
+    for (bool music : {true, false}) {
+        const i32 first = music ? MUSIC_VOLUME_0_ID : EFFECTS_VOLUME_0_ID;
+        for (i32 i = 0; i < VOLUME_STEPS; ++i) {
+            const auto rect = layout::volume(music, i);
+            Widgets.push_back(new iconWidget(rect.x, rect.y, rect.width, rect.height,
+                first + i, "syslb.def"));
+        }
+    }
+
+    if (platform::graphicsSettingsAvailable()) {
+        const auto rect = layout::graphics;
+        Widgets.push_back(MakeGraphicsSettingsButton(rect.x, rect.y,
+            rect.width, rect.height, GRAPHICS_ID));
+    }
+
+    // One aligned row of the original gold command buttons, with Default
+    // above Return (as in the HD reference). No gameplay/permission changes.
+    Widgets.push_back(nativeButton(layout::action(0), TMainMenu::LOAD_GAME_ID,
+        "soload.def", 1, 0, KEYCODE_L, gSystemOptionsHelp[1].Rollover));
+    Widgets.push_back(nativeButton(layout::action(1), TMainMenu::RESTART_ID,
+        "sorstrt.def", 1, 0, KEYCODE_R, gSystemOptionsHelp[3].Rollover));
+    Widgets.push_back(nativeButton(layout::action(2), TMainMenu::MAIN_MENU_ID,
+        "somain.def", 1, 0, KEYCODE_M, gSystemOptionsHelp[0].Rollover));
+    button* accept = nativeButton(layout::action(3), DIALOG_RETURN_OK,
+        "soretrn.def", 1, 0, KEYCODE_ENTER, gCombatOptionsHelp[0].Rollover);
     accept->set_hotkey(KEYCODE_ESCAPE);
     Widgets.push_back(accept);
+    Widgets.push_back(nativeButton(layout::reset, DEFAULT_ID,
+        "codefaul.def", 1, 0, 0, gCombatOptionsHelp[1].Rollover));
 
-    i32 i;
-    for (i = 0; i < VOLUME_STEPS; ++i)
-        Widgets.push_back(new iconWidget(
-            29 + i * (VOLUME_STEP_WIDTH + 1), 303,
-            VOLUME_STEP_WIDTH, VOLUME_STEP_HEIGHT,
-            i + MUSIC_VOLUME_0_ID, "syslb.def"));
-
-    for (i = 0; i < VOLUME_STEPS; ++i)
-        Widgets.push_back(new iconWidget(
-            29 + i * (VOLUME_STEP_WIDTH + 1), 369,
-            VOLUME_STEP_WIDTH, VOLUME_STEP_HEIGHT,
-            i + EFFECTS_VOLUME_0_ID, "syslb.def"));
-
-    Widgets.push_back(new button(
-        28, 225, 62, 32, ANIMATION_SPEED_0_ID, "sysopb9.def"));
-    Widgets.push_back(new button(
-        92, 225, 62, 32, ANIMATION_SPEED_1_ID, "sysob10.def"));
-    Widgets.push_back(new button(
-        156, 225, 62, 32, ANIMATION_SPEED_2_ID, "sysob11.def"));
-
-    Widgets.push_back(new iconWidget(
-        246, 84, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        AUTO_CREATURES_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 114, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        AUTO_SPELLS_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 144, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        AUTO_CATAPULT_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 174, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        AUTO_BALLISTA_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 204, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        AUTO_FIRST_AID_TENT_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 283, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        CREATURE_INFO_STATS_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        246, 313, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        CREATURE_INFO_SPELLS_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        24, 55, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        VIEW_HEX_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        24, 88, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        MOVEMENT_SHADOW_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        24, 122, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        SHADOW_CURSOR_ID, "sysopchk.def"));
-    Widgets.push_back(new iconWidget(
-        24, 154, OPTION_CHECK_WIDTH, OPTION_CHECK_HEIGHT,
-        ANIMATE_SPELLBOOK_ID, "sysopchk.def"));
-
-    Widgets.push_back(new textWidget(
-        26, 19, 432, 28, (*GameText)[GENERAL_TEXT_COMBAT_OPTIONS], "bigfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        26, 204, 193, 20, (*GameText)[GENERAL_TEXT_ANIMATION_SPEED], "medfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        26, 283, 193, 20, (*GameText)[GENERAL_TEXT_MUSIC_VOLUME], "medfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        26, 349, 193, 20, (*GameText)[GENERAL_TEXT_EFFECTS_VOLUME], "medfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        248, 56, 211, 20, (*GameText)[GENERAL_TEXT_AUTO_COMBAT_OPTIONS], "medfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        248, 255, 211, 20, (*GameText)[GENERAL_TEXT_CREATURE_INFO], "medfont.fnt",
-        font::HEADING, NO_WIDGET_ID,
-        font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-
-    Widgets.push_back(new textWidget(
-        283, 84, 182, 24, (*GameText)[GENERAL_TEXT_CREATURES], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 114, 182, 24, (*GameText)[GENERAL_TEXT_SPELLS], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 144, 182, 24, (*GameText)[GENERAL_TEXT_CATAPULT], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 174, 182, 24, (*GameText)[GENERAL_TEXT_COMBAT_BALLISTA_OPTION], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 204, 182, 24, (*GameText)[GENERAL_TEXT_FIRST_AID_TENT], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 283, 182, 24, (*GameText)[GENERAL_TEXT_ALL_STATISTICS], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        283, 313, 182, 24, (*GameText)[GENERAL_TEXT_SPELLS_ONLY], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-
-    Widgets.push_back(new textWidget(
-        61, 55, 168, 24, (*GameText)[GENERAL_TEXT_VIEW_HEX_GRID], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        61, 88, 168, 24, (*GameText)[GENERAL_TEXT_MOVEMENT_SHADOW], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        61, 122, 168, 24, (*GameText)[GENERAL_TEXT_CURSOR_SHADOW], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(new textWidget(
-        61, 154, 168, 24, (*GameText)[GENERAL_TEXT_SPELL_BOOK_ANIMATION], "medfont.fnt",
-        font::PRIMARY, NO_WIDGET_ID, font::VERT_CENTER_JUSTIFIED));
-
-    for (std::vector<widget*>::iterator it = Widgets.begin(); it != Widgets.end(); ++it) {
-        if (*it)
-            AddWidget(*it, APPEND_PRIORITY);
+    // TDialogBox has already registered the skin. Add only our contents.
+    for (auto i = skinCount; i < Widgets.size(); ++i) {
+        if (Widgets[i])
+            AddWidget(Widgets[i], APPEND_PRIORITY);
         else
             MemError();
     }
@@ -211,6 +213,7 @@ TCombatOptionsWindow::TCombatOptionsWindow()
     for (i32 id : {TMainMenu::LOAD_GAME_ID, TMainMenu::RESTART_ID, TMainMenu::MAIN_MENU_ID})
         GetWidget(id)->enable(CanExitBattleScenario());
 
+    i32 i;
     // The volume sliders send status messages directly, as in System Options.
     for (i = MUSIC_VOLUME_0_ID; i <= MUSIC_VOLUME_9_ID; ++i)
         GetWidget(i)->send_message(
@@ -258,8 +261,7 @@ TCombatOptionsWindow::TCombatOptionsWindow()
 TCombatOptionsWindow::~TCombatOptionsWindow()
 {
     g_combatOptionsScreen = NULL;
-    for (std::vector<widget*>::iterator it = Widgets.begin(); it != Widgets.end(); ++it)
-        delete *it;
+    // The native dialog base owns the skin and all appended controls.
 }
 
 i32 TCombatOptionsWindow::convertID2HelpID(i32 id) const

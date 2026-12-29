@@ -144,6 +144,26 @@ void inputManager::Flush()
     iHead = 0;
 }
 
+void inputManager::DiscardCanvasPointerEvents()
+{
+    CancelMapDrag();
+    i32 read = iHead, write = iHead;
+    while (read != iTail) {
+        const message m = iBuffer[read];
+        read = (read + 1) % MAX_NUM_MESSAGES;
+        switch (m.id) {
+        case MESSAGE_MOUSE_MOVE: case MESSAGE_MOUSE_WHEEL:
+        case MESSAGE_LEFT_BUTTON_DOWN: case MESSAGE_LEFT_BUTTON_UP:
+        case MESSAGE_RIGHT_BUTTON_DOWN: case MESSAGE_RIGHT_BUTTON_UP:
+            continue;
+        default:
+            iBuffer[write] = m;
+            write = (write + 1) % MAX_NUM_MESSAGES;
+        }
+    }
+    iTail = write;
+}
+
 message inputManager::GetEvent()
 {
     message localEvent;

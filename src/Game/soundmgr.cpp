@@ -70,6 +70,102 @@ i32 g_sampleWasPlaying[SAMPLE_HANDLE_CAPACITY] = {0};
 char currentStream[260] = {0};
 char waitingStream[260] = {0};
 i32 g_mp3ResumePositionCount = 0;
+// A new scene can supersede a requested track during the old track's
+// asynchronous fade or while the replacement decoder opens.
+u32 g_musicGeneration = 0;
+u32 g_currentMusicGeneration = 0;
+bool g_currentMusicCanceled = false;
+bool g_musicFadingIn = false;
+u32 g_loadingGeneration = 0;
+char g_loadingStream[260] = {0};
+
+static void invalidateWaitingMusic(soundManager& manager)
+{
+    platform::enterCriticalSection(&manager.section_MP3_name_change);
+    ++g_musicGeneration;
+    waitingStream[0] = 0;
+    platform::leaveCriticalSection(&manager.section_MP3_name_change);
+}
+
+void soundManager::CancelMusicIntro()
+{
+    if (!m_musicIntro.pending() && m_introTrack.empty())
+        return;
+    const bool ownedRequest = m_introHadRequest;
+    const u32 ownedGeneration = m_introGeneration;
+    platform::enterCriticalSection(&section_sound_call);
+    m_musicIntro.cancel();
+    m_introTrack.clear();
+    m_introStartRequested = false;
+    m_introHadRequest = false;
+    platform::leaveCriticalSection(&section_sound_call);
+    if (ownedRequest) {
+        platform::enterCriticalSection(&section_MP3_name_change);
+        if (ownedGeneration == g_musicGeneration) {
+            ++g_musicGeneration;
+            waitingStream[0] = 0;
+        }
+        // Focus regain during the closing fade must not resume the old
+        // combat track. Keep its name for the usual saved-position logic.
+        if (ownedGeneration == g_currentMusicGeneration)
+            g_currentMusicCanceled = true;
+        platform::leaveCriticalSection(&section_MP3_name_change);
+    }
+}
+
+void soundManager::BeginMusicIntro(const char* cueName)
+{
+    CancelMusicIntro();
+    invalidateWaitingMusic(*this);
+    sample* cue = (!gbNoSound && ds && gConfig.soundOn && cueName
+        && (m_playSounds || gbGoSolo)) ? ResourceManager::GetSample(cueName) : nullptr;
+    platform::enterCriticalSection(&section_sound_call);
+    m_introCueVolume = cue ? cue->memSample.memVolume : MILES_MAX_VOLUME;
+    m_musicIntro.begin(ds, cue ? cue->memSample.m_data : nullptr,
+        cue ? ConvertVolume(m_introCueVolume, VOLUME_TYPE_SOUND) : 0,
+        !gbForegroundApp);
+    platform::leaveCriticalSection(&section_sound_call);
+    // The dedicated handle owns decoded PCM already.
+    if (cue)
+        ResourceManager::Dispose(cue);
+}
+
+void soundManager::StartMP3AfterIntro(const char* filename, i32 loopCount)
+{
+    if (!m_musicIntro.pending())
+        return; // a scene change canceled this intro before the track was armed
+    platform::enterCriticalSection(&section_sound_call);
+    m_musicIntro.arm(filename, loopCount);
+    platform::leaveCriticalSection(&section_sound_call);
+    ServiceMusicIntro();
+}
+
+void soundManager::ServiceMusicIntro()
+{
+    if (bInShutDown || (!m_musicIntro.pending() && (m_introTrack.empty() || m_introStartRequested)))
+        return;
+    std::string ready;
+    i32 loops = MILES_LOOP_FOREVER;
+    platform::enterCriticalSection(&section_sound_call);
+    if (m_musicIntro.takeReady(ready, loops)) {
+        m_introTrack = std::move(ready);
+        m_introLoops = loops;
+        m_introStartRequested = false;
+    }
+    // Retain the exact requested track until another scene replaces it,
+    // including when the player muted music or temporarily left focus.
+    if (!m_introTrack.empty() && !m_introStartRequested && gbForegroundApp
+            && !gbNoSound && ds && gConfig.musicOn && (m_playSounds || gbGoSolo)) {
+        ready = m_introTrack;
+        loops = m_introLoops;
+        m_introStartRequested = true;
+    } else {
+        ready.clear();
+    }
+    platform::leaveCriticalSection(&section_sound_call);
+    if (!ready.empty())
+        QueueMP3(ready.c_str(), loops, false);
+}
 
 void soundManager::SetMusicVolume()
 {
@@ -77,6 +173,34 @@ void soundManager::SetMusicVolume()
         return;
 
     i32 vol = ConvertVolume(MILES_MAX_VOLUME, VOLUME_TYPE_MUSIC);
+
+    if (m_musicIntro.pending())
+        return; // the opening cue is an effect, music starts when it ends
+    if (!m_introTrack.empty()) {
+        if (!vol) {
+            m_introStartRequested = false;
+            invalidateWaitingMusic(*this);
+            StopMP3();
+            return;
+        }
+        // If the selected battle track is already playing, just adjust it.
+        platform::enterCriticalSection(&section_sound_call);
+        platform::enterCriticalSection(&section_MP3_name_change);
+        const bool playing = MP3stream && m_introTrack == currentStream
+            && m_introGeneration == g_musicGeneration
+            && g_currentMusicGeneration == m_introGeneration && !g_currentMusicCanceled
+            && platform::musicStatus(MP3stream) == platform::soundPlaying;
+        const bool fading = g_musicFadingIn;
+        platform::leaveCriticalSection(&section_MP3_name_change);
+        if (playing && !fading)
+            platform::setMusicVolume(MP3stream, vol);
+        platform::leaveCriticalSection(&section_sound_call);
+        if (!playing) {
+            m_introStartRequested = false;
+            ServiceMusicIntro();
+        }
+        return;
+    }
 
     platform::enterCriticalSection(&gpSoundManager->section_MP3_change);
     platform::enterCriticalSection(&gpSoundManager->section_sound_call);
@@ -197,6 +321,8 @@ void soundManager::Close()
     if (status != STATUS_ACTIVE)
         return;
 
+    CancelMusicIntro();
+    invalidateWaitingMusic(*this);
     gpSoundManager->m_playSounds = 1;
     gbGoSolo = false;
     VideoShutDown();
@@ -240,6 +366,11 @@ i32 soundManager::Main(message& msg)
 // the game regains focus, restart only those still stopped.
 void soundManager::ResumeSamples()
 {
+    if (m_musicIntro.pending()) {
+        platform::enterCriticalSection(&section_sound_call);
+        m_musicIntro.pause(false);
+        platform::leaveCriticalSection(&section_sound_call);
+    }
     if (gbNoSound)
         return;
     if (!ds)
@@ -256,6 +387,15 @@ void soundManager::ResumeSamples()
 
 void soundManager::PauseSamples()
 {
+    if (m_musicIntro.pending()) {
+        platform::enterCriticalSection(&section_sound_call);
+        m_musicIntro.pause(true);
+        platform::leaveCriticalSection(&section_sound_call);
+    }
+    if (!m_introTrack.empty()) {
+        m_introStartRequested = false;
+        invalidateWaitingMusic(*this);
+    }
     if (gbNoSound)
         return;
     if (!ds)
@@ -273,6 +413,10 @@ void soundManager::PauseSamples()
 
 void soundManager::StopAllSamples(i32 bStopMusicToo)
 {
+    if (bStopMusicToo) {
+        CancelMusicIntro();
+        invalidateWaitingMusic(*this);
+    }
     if (gbNoSound)
         return;
     if (!ds)
@@ -368,6 +512,11 @@ i32 soundManager::DigitalReport(platform::Sample inSample, i16 operation)
 
 void soundManager::AdjustSoundVolumes()
 {
+    if (m_musicIntro.pending()) {
+        platform::enterCriticalSection(&section_sound_call);
+        m_musicIntro.setVolume(ConvertVolume(m_introCueVolume, VOLUME_TYPE_SOUND));
+        platform::leaveCriticalSection(&section_sound_call);
+    }
     platform::Sample handle;
     if (gbNoSound)
         return;
@@ -579,9 +728,15 @@ void soundManager::service_sounds()
     platform::leaveCriticalSection(&section_sound_call);
 }
 
-void PLATFORM_CALL ProcessMP3Stop(void* nothing)
+void PLATFORM_CALL ProcessMP3Stop(void* arg)
 {
-    gpSoundManager->ThreadStopMP3();
+    const u32 generation = *static_cast<u32*>(arg);
+    delete static_cast<u32*>(arg);
+    auto& manager = *gpSoundManager;
+    platform::enterCriticalSection(&manager.section_MP3_change);
+    if (generation == g_currentMusicGeneration)
+        manager.ThreadStopMP3();
+    platform::leaveCriticalSection(&manager.section_MP3_change);
     platform::endThread();
 }
 
@@ -647,86 +802,119 @@ void PLATFORM_CALL ThreadResumeStream(void* nothing)
 //   ResumeStream-+                 +--> play at full volume (fixed count)
 void PLATFORM_CALL ProcessStopAndPlayMP3(void* nothing)
 {
-    char temp[100];
-    platform::enterCriticalSection(&gpSoundManager->section_MP3_change);
-    i32 volume = gpSoundManager->ConvertVolume(MILES_MAX_VOLUME, VOLUME_TYPE_MUSIC);
-    platform::enterCriticalSection(&gpSoundManager->section_MP3_name_change);
+    auto& manager = *gpSoundManager;
+    platform::enterCriticalSection(&manager.section_MP3_change);
+    platform::enterCriticalSection(&manager.section_MP3_name_change);
     if (!waitingStream[0]) {
-        platform::leaveCriticalSection(&gpSoundManager->section_MP3_name_change);
-        platform::leaveCriticalSection(&gpSoundManager->section_MP3_change);
+        platform::leaveCriticalSection(&manager.section_MP3_name_change);
+        platform::leaveCriticalSection(&manager.section_MP3_change);
         platform::endThread();
         return;
     }
-    platform::leaveCriticalSection(&gpSoundManager->section_MP3_name_change);
+    platform::leaveCriticalSection(&manager.section_MP3_name_change);
 
-    gpSoundManager->ThreadStopMP3();
-    platform::enterCriticalSection(&gpSoundManager->section_sound_call);
+    // This is the existing fade-out of the former scene, not a wait for
+    // the opening cue (which is already complete before it gets here).
+    manager.ThreadStopMP3();
+    platform::enterCriticalSection(&manager.section_sound_call);
     if (!bInShutDown && MP3stream)
         platform::closeMusic(MP3stream);
     MP3stream = NULL;
-    platform::leaveCriticalSection(&gpSoundManager->section_sound_call);
+    platform::leaveCriticalSection(&manager.section_sound_call);
 
-    platform::enterCriticalSection(&gpSoundManager->section_MP3_name_change);
+    char requested[sizeof waitingStream];
+    char path[sizeof waitingStream + 10];
+    platform::enterCriticalSection(&manager.section_MP3_name_change);
     if (!waitingStream[0]) {
-        platform::leaveCriticalSection(&gpSoundManager->section_MP3_name_change);
-        platform::leaveCriticalSection(&gpSoundManager->section_MP3_change);
+        platform::leaveCriticalSection(&manager.section_MP3_name_change);
+        platform::leaveCriticalSection(&manager.section_MP3_change);
         platform::endThread();
         return;
     }
-
-    strcpy(currentStream, waitingStream);
-    currentLoop = waitingLoop;
-    sprintf(temp, "mp3\\%s.mp3", waitingStream);
+    strcpy(requested, waitingStream);
+    const i32 loops = waitingLoop;
+    const u32 generation = g_musicGeneration;
+    strcpy(g_loadingStream, requested);
+    g_loadingGeneration = generation;
     waitingStream[0] = 0;
-    platform::leaveCriticalSection(&gpSoundManager->section_MP3_name_change);
+    platform::leaveCriticalSection(&manager.section_MP3_name_change);
+    snprintf(path, sizeof path, "mp3\\%s.mp3", requested);
 
-    if (volume && !bInShutDown) {
-        gpSoundManager->MP3Playing = 1;
-        platform::enterCriticalSection(&gpSoundManager->section_sound_call);
-        MP3stream = platform::openMusic(gpSoundManager->ds, temp);
-        if (MP3stream && !bInShutDown && gbForegroundApp) {
-            platform::setMusicVolume(
-                MP3stream, currentLoop ? volume : 0);
-            platform::setMusicLoops(MP3stream, currentLoop);
+    i32 volume = manager.ConvertVolume(MILES_MAX_VOLUME, VOLUME_TYPE_MUSIC);
+    platform::enterCriticalSection(&manager.section_sound_call);
+    platform::Music opened = volume && !bInShutDown ? platform::openMusic(manager.ds, path) : nullptr;
+    platform::enterCriticalSection(&manager.section_MP3_name_change);
+    // Never commit or start a decoder that the game has subsequently
+    // canceled. The name lock covers the actual start operation.
+    const bool current = generation == g_musicGeneration && !bInShutDown;
+    if (g_loadingGeneration == generation)
+        g_loadingStream[0] = 0;
+    bool started = false;
+    if (current) {
+        strcpy(currentStream, requested);
+        currentLoop = loops;
+        g_currentMusicGeneration = generation;
+        g_currentMusicCanceled = false;
+        MP3stream = opened;
+        manager.MP3Playing = opened != nullptr;
+        volume = manager.ConvertVolume(MILES_MAX_VOLUME, VOLUME_TYPE_MUSIC);
+        if (MP3stream && volume && gbForegroundApp) {
+            platform::setMusicVolume(MP3stream, loops ? volume : 0);
+            platform::setMusicLoops(MP3stream, loops);
             platform::serviceMusic(MP3stream);
-
-            if (!currentLoop) {
+            if (!loops)
                 GetMP3Position();
-            }
-
-            if (!bInShutDown)
-                platform::startMusic(MP3stream);
-
-            if (!currentLoop) {
-                float currentVolume = 0.0f;
-                for (i32 step = 1; step < g_musicFadeSteps; ++step) {
-                    if (bInShutDown)
-                        break;
-                    currentVolume += static_cast<float>(volume)
-                                   / static_cast<float>(g_musicFadeSteps);
-                    platform::setMusicVolume(
-                        MP3stream, static_cast<i32>(currentVolume));
-                    platform::leaveCriticalSection(&gpSoundManager->section_sound_call);
-                    platform::sleep(100);
-                    platform::enterCriticalSection(&gpSoundManager->section_sound_call);
-                }
-                if (!bInShutDown)
-                    platform::setMusicVolume(MP3stream, volume);
-            }
+            platform::startMusic(MP3stream);
+            started = true;
+            g_musicFadingIn = !loops;
         }
-        platform::leaveCriticalSection(&gpSoundManager->section_sound_call);
+    } else if (opened) {
+        platform::closeMusic(opened);
     }
-    platform::leaveCriticalSection(&gpSoundManager->section_MP3_change);
+    platform::leaveCriticalSection(&manager.section_MP3_name_change);
+
+    if (started && !loops) {
+        for (i32 step = 1; step <= g_musicFadeSteps; ++step) {
+            platform::enterCriticalSection(&manager.section_MP3_name_change);
+            const bool fade = generation == g_musicGeneration && !bInShutDown;
+            if (fade) {
+                // A volume change during the fade applies at its next
+                // step without restarting the track or jumping the gain.
+                volume = manager.ConvertVolume(MILES_MAX_VOLUME, VOLUME_TYPE_MUSIC);
+                platform::setMusicVolume(MP3stream,
+                    static_cast<i32>(static_cast<float>(volume) * step / g_musicFadeSteps));
+            }
+            platform::leaveCriticalSection(&manager.section_MP3_name_change);
+            if (!fade || step == g_musicFadeSteps)
+                break;
+            platform::leaveCriticalSection(&manager.section_sound_call);
+            platform::sleep(100);
+            platform::enterCriticalSection(&manager.section_sound_call);
+        }
+        platform::enterCriticalSection(&manager.section_MP3_name_change);
+        g_musicFadingIn = false;
+        platform::leaveCriticalSection(&manager.section_MP3_name_change);
+    }
+    platform::leaveCriticalSection(&manager.section_sound_call);
+    platform::leaveCriticalSection(&manager.section_MP3_change);
     platform::endThread();
 }
 
 // Queue the same track with its original loop count.
 void soundManager::ResumeStream()
 {
+    if (m_musicIntro.pending())
+        return;
+    if (!m_introTrack.empty()) {
+        m_introStartRequested = false;
+        ServiceMusicIntro();
+        return;
+    }
     platform::enterCriticalSection(&section_MP3_name_change);
-    if (currentStream[0] != 0 && !bInShutDown) {
+    if (currentStream[0] != 0 && !g_currentMusicCanceled && !bInShutDown) {
         strcpy(waitingStream, currentStream);
         waitingLoop = currentLoop;
+        ++g_musicGeneration;
         platform::leaveCriticalSection(&section_MP3_name_change);
         platform::enterCriticalSection(&section_sound_call);
         platform::serviceSound();
@@ -765,6 +953,16 @@ void SaveMP3Position()
 
 void soundManager::StartMP3(const char* filename, i32 loopCount, bool bStopSamples)
 {
+    CancelMusicIntro();
+    if (gbNoSound || !ds || !gConfig.musicOn || (!m_playSounds && !gbGoSolo)) {
+        invalidateWaitingMusic(*this);
+        return;
+    }
+    QueueMP3(filename, loopCount, bStopSamples);
+}
+
+void soundManager::QueueMP3(const char* filename, i32 loopCount, bool bStopSamples)
+{
     if (gbNoSound)
         return;
     if (!ds)
@@ -775,12 +973,21 @@ void soundManager::StartMP3(const char* filename, i32 loopCount, bool bStopSampl
         return;
 
     platform::enterCriticalSection(&section_MP3_name_change);
-    if (strcmp(filename, waitingStream) != 0) {
+    const bool loadingSame = g_loadingStream[0] && g_loadingGeneration == g_musicGeneration
+        && strcmp(filename, g_loadingStream) == 0;
+    const bool anotherPending = waitingStream[0]
+        || (g_loadingStream[0] && g_loadingGeneration == g_musicGeneration);
+    if (!m_introTrack.empty()) {
+        m_introHadRequest = true;
+        m_introGeneration = g_musicGeneration;
+    }
+    if (strcmp(filename, waitingStream) != 0 && !loadingSame) {
         // Retail bug: a track that is fading out still counts as playing.
         // If the game asks for it again in that second, it is not started
         // again. The next track in line plays instead, or there is no music
         // at all.
-        if (strcmp(filename, currentStream) == 0) {
+        if (strcmp(filename, currentStream) == 0 && !g_currentMusicCanceled
+                && !anotherPending && m_introTrack.empty()) {
             platform::leaveCriticalSection(&section_MP3_name_change);
             platform::enterCriticalSection(&section_sound_call);
             i32 streamStatus = platform::musicStatus(MP3stream);
@@ -793,12 +1000,16 @@ void soundManager::StartMP3(const char* filename, i32 loopCount, bool bStopSampl
         } else {
             strcpy(waitingStream, filename);
             waitingLoop = loopCount;
+            ++g_musicGeneration;
+            if (!m_introTrack.empty())
+                m_introGeneration = g_musicGeneration;
             platform::leaveCriticalSection(&section_MP3_name_change);
             if (bStopSamples)
                 StopAllSamples(KEEP_MUSIC);
             platform::enterCriticalSection(&section_sound_call);
             platform::serviceSound();
-            platform::sleep(1);
+            if (m_introTrack.empty())
+                platform::sleep(1);
             platform::leaveCriticalSection(&section_sound_call);
             if (!bInShutDown)
                 platform::startThread(ProcessStopAndPlayMP3, NULL);
@@ -820,7 +1031,7 @@ void soundManager::StopMP3()
         platform::serviceSound();
         platform::sleep(5);
         if (!bInShutDown)
-            platform::startThread(ProcessMP3Stop, NULL);
+            platform::startThread(ProcessMP3Stop, new u32(g_currentMusicGeneration));
     }
     platform::leaveCriticalSection(&section_sound_call);
     platform::leaveCriticalSection(&section_MP3_change);

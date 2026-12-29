@@ -104,6 +104,16 @@ if(HOMM3_PLATFORM STREQUAL "Linux")
   set_tests_properties(graphics_transitions_upscale graphics_transitions_native graphics_transitions_software
     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
     ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+  add_executable(homm3_battle_canvas_tests battle_canvas.cpp)
+  target_link_libraries(homm3_battle_canvas_tests PRIVATE Platform)
+  homm3_port_cpp(homm3_battle_canvas_tests)
+  add_test(NAME battle_canvas_gles COMMAND homm3_battle_canvas_tests opengles2)
+  add_test(NAME battle_canvas_gles_native COMMAND homm3_battle_canvas_tests opengles2 native)
+  add_test(NAME battle_canvas_software COMMAND homm3_battle_canvas_tests software)
+  set_tests_properties(battle_canvas_gles battle_canvas_gles_native battle_canvas_software
+    PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+
 endif()
 
 # The order of names and the absolute form of paths, as in the runtime that
@@ -124,7 +134,8 @@ add_executable(homm3_battle_audio_tests battle_audio.cpp)
 target_link_libraries(homm3_battle_audio_tests PRIVATE Platform)
 homm3_port_cpp(homm3_battle_audio_tests)
 add_test(NAME battle_audio COMMAND homm3_battle_audio_tests "${CMAKE_CURRENT_BINARY_DIR}/battle-audio")
-set_tests_properties(battle_audio PROPERTIES TIMEOUT 15)
+add_test(NAME battle_audio_device COMMAND homm3_battle_audio_tests "${CMAKE_CURRENT_BINARY_DIR}/battle-audio-device" device)
+set_tests_properties(battle_audio battle_audio_device PROPERTIES TIMEOUT 15)
 
 # The delays between the player and the game, recording and not. They are
 # real time, so no other test runs beside them.
@@ -177,9 +188,21 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Link ordinary game objects to an alternate synthetic battle fixture main.
 # This avoids a separate copy of engine code or requiring retail assets.
 if(HOMM3_PLATFORM STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
+  add_test(NAME battle_game_canvas COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/battle_range_test.py" "${CMAKE_BINARY_DIR}" battle_game_canvas.cpp)
+  set_tests_properties(battle_game_canvas PROPERTIES TIMEOUT 120
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_RENDER_DRIVER=software;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+
   add_test(NAME battle_range COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/battle_range_test.py" "${PROJECT_BINARY_DIR}")
   set_tests_properties(battle_range PROPERTIES TIMEOUT 60)
+  find_program(HOMM3_FFMPEG_TEST_CLI NAMES ffmpeg)
+  if(HOMM3_FFMPEG_TEST_CLI)
+    add_test(NAME battle_music_lifecycle COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/battle_range_test.py" "${PROJECT_BINARY_DIR}" battle_music_lifecycle.cpp)
+    set_tests_properties(battle_music_lifecycle PROPERTIES TIMEOUT 90
+      SKIP_RETURN_CODE 77)
+  endif()
 endif()
 add_test(NAME messages
   COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/check_messages.py")

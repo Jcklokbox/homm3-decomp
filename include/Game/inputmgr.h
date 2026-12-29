@@ -128,6 +128,7 @@ public:
     virtual void Close();
     virtual i32 Main(message& msg);
     void Flush();
+    void DiscardCanvasPointerEvents();
     message GetEvent();
     message PeekEvent();
     // Return the just-consumed event to the queue, ahead of later input.

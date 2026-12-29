@@ -76,6 +76,7 @@ struct Playing {
 
 std::map<VoiceId, Playing> g_playing;
 bool g_deviceFailed = false;
+bool g_outputFailed = false;
 
 class DeviceLock {
 public:
@@ -158,6 +159,11 @@ void SDLCALL mixForDevice(void*, SDL_AudioStream* stream, i32 wanted, i32)
                 ++playing.played;
             }
         }
+        // The last output frame may be exactly the end of this block.
+        // Do not wait for another callback to discover that it has ended.
+        if (!ended && !playing.paused && playing.loops > 0)
+            ended = playing.start + playing.played * sound.rate / kRate
+                >= length * static_cast<std::uint64_t>(playing.loops);
         if (ended)
             it = g_playing.erase(it);
         else
@@ -167,7 +173,8 @@ void SDLCALL mixForDevice(void*, SDL_AudioStream* stream, i32 wanted, i32)
     std::transform(sum.begin(), sum.end(), mix.begin(), clipped);
     if (trace::on())
         traceHeard(mix);
-    if (!SDL_PutAudioStreamData(stream, mix.data(), static_cast<i32>(mix.size() * 2)))
+    g_outputFailed = !SDL_PutAudioStreamData(stream, mix.data(), static_cast<i32>(mix.size() * 2));
+    if (g_outputFailed)
         g_deviceFailed = true;
 }
 
@@ -324,6 +331,51 @@ bool active(VoiceId id)
     std::map<VoiceId, Voice>::iterator found = g_voices.find(id);
     std::uint64_t frame;
     return found != g_voices.end() && frameAt(found->second, now(), frame);
+}
+
+bool outputActive(VoiceId id)
+{
+    if (!id || g_output != Output::Open)
+        return false;
+    if (g_device) {
+        DeviceLock lock;
+        return !g_outputFailed && g_playing.find(id) != g_playing.end();
+    }
+    // Render every frame through the current virtual time before deciding.
+    service();
+    return active(id);
+}
+
+void pauseOutput(VoiceId id, bool paused)
+{
+    service();
+    auto found = g_voices.find(id);
+    if (found != g_voices.end() && found->second.paused != paused) {
+        Voice& voice = found->second;
+        const auto at = now();
+        if (paused)
+            voice.pausedAt = at;
+        else
+            voice.pausedFrames += at - voice.pausedAt;
+        voice.paused = paused;
+    }
+    // A device can still be playing after the gameplay-clock voice ended.
+    DeviceLock lock;
+    auto playing = g_playing.find(id);
+    if (playing != g_playing.end())
+        playing->second.paused = paused;
+}
+
+void setOutputVolume(VoiceId id, float volume)
+{
+    service();
+    auto found = g_voices.find(id);
+    if (found != g_voices.end())
+        found->second.volume = volume;
+    DeviceLock lock;
+    auto playing = g_playing.find(id);
+    if (playing != g_playing.end())
+        playing->second.volume = volume;
 }
 
 bool paused(VoiceId id)

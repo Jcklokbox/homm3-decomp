@@ -67,6 +67,11 @@ void pause(VoiceId voice, bool paused);
 void setVolume(VoiceId voice, float volume);
 // Whether the voice still sounds on the game's clock, paused or not.
 bool active(VoiceId voice);
+// Actual output progress, unlike active() which is gameplay-clock based.
+// File rendering uses the virtual clock; a real device uses mixed frames.
+bool outputActive(VoiceId voice);
+void pauseOutput(VoiceId voice, bool paused);
+void setOutputVolume(VoiceId voice, float volume);
 bool paused(VoiceId voice);
 // The frame the voice is at within its sound.
 std::size_t position(VoiceId voice);

@@ -8,6 +8,7 @@
 #include "terrain_type.h"
 #include "Platform/Thread.h"
 #include "Platform/Sound.h"
+#include "Platform/SoundIntro.h"
 
 void PollSound();
 
@@ -104,6 +105,12 @@ public:
     i32 MusicPlaying();
     void StartMP3(const char* filename, i32 loopCount = MILES_LOOP_FOREVER,
                   bool bStopSamples = true);
+    // Nonblocking opening cue, followed by the specified track after the
+    // dedicated voice has actually mixed its last frame.
+    void BeginMusicIntro(const char* cueName);
+    void StartMP3AfterIntro(const char* filename, i32 loopCount = MILES_LOOP_FOREVER);
+    void ServiceMusicIntro();
+    void CancelMusicIntro();
     void StopMP3();
     void ResumeStream();
     void ResumeSamples();
@@ -113,6 +120,16 @@ public:
     void SetMusicVolume();
     i32 ConvertVolume(i32 iVolumeValue, i32 iVolumeType);
     void ThreadStopMP3();
+
+private:
+    platform::SoundIntro m_musicIntro;
+    std::string m_introTrack;
+    i32 m_introLoops = MILES_LOOP_FOREVER;
+    i32 m_introCueVolume = MILES_MAX_VOLUME;
+    bool m_introStartRequested = false;
+    bool m_introHadRequest = false;
+    u32 m_introGeneration = 0;
+    void QueueMP3(const char* filename, i32 loopCount, bool bStopSamples);
 };
 
 // A nonzero value disables sound.

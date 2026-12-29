@@ -10,6 +10,7 @@
 
 #include "creaturetype.h"
 #include "army.h"
+#include "battlequeue.h"
 
 #include "armygrp.h"
 #include "resourcemanager.h"
@@ -4251,13 +4252,24 @@ i32 army::get_AI_target_time(i32 speed) const
 
 i32 army::GetSpeed() const
 {
-    i32 speed = sMonInfo.speed;
-    if (spellInfluence[eSpellMuckAndMire]) {
-        if (Is(creatureSiegeWeapon))
-            return 0;
-        speed = static_cast<i32>(speed * slowPenalty);
-        if (speed <= 0)
-            speed = 1;
-    }
-    return speed;
+    // Shared with the non-mutating next-round forecast. Do not read
+    // slowPenalty when Slow is absent (it need not be initialized).
+    const bool slow = spellInfluence[eSpellMuckAndMire] != 0;
+    const bool siege = Is(creatureSiegeWeapon);
+    return battlequeue::speedWithSlow(sMonInfo.speed, slow, siege,
+                                      slow && !siege ? slowPenalty : 1.0f);
+}
+
+battlequeue::Unit battlequeue::projectedUnit(const army& stack, Unit unit)
+{
+    const bool slowRemains = remainsAfterRound(stack.get_spell_time(eSpellMuckAndMire));
+    const RoundEffects effects {
+        stack.sMonInfo.speed,
+        !unit.siege && stack.get_spell_time(eSpellPrayer)==1 ? stack.prayerBonus : 0,
+        !unit.siege && stack.get_spell_time(eSpellTailWind)==1 ? stack.tailwindBonus : 0,
+        slowRemains, slowRemains && !unit.siege ? stack.slowPenalty : 1.0f,
+        stack.get_spell_time(eSpellBlind),stack.get_spell_time(eSpellStoneGaze),
+        stack.get_spell_time(eSpellParalyze),stack.iRoundsLeftBeforeVanish
+    };
+    return projectNextRound(unit,effects);
 }

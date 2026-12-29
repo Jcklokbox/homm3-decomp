@@ -81,7 +81,7 @@ private:
 public:
     // With no rectangle, update the entire client area.
     void UpdateScreen(i32 x = 0, i32 y = 0, i32 width = SCREEN_WIDTH,
-                      i32 height = SCREEN_HEIGHT);
+                      i32 height = canvasHeight());
     void UpdateScreen(const SLimitData& limits)
     {
         UpdateScreen(limits.iMinX, limits.iMinY, limits.Width(), limits.Height());
@@ -93,6 +93,8 @@ public:
     bool IsTopWindow(const heroWindow* window) const;
     // Takes the width of a display that changed its shape, when it may.
     void FitScreen();
+    // Switch only at the visible battle open/close boundary.
+    bool SetBattleCanvas(bool extended);
     void FadeScreen(i32 inOut, i32 speed, bool expect_fadein);
     void ScreenShot();
     void SaveFizzleSource(i32 startX, i32 startY, i32 width, i32 height);

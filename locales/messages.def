@@ -13,6 +13,9 @@ HOMM3_MESSAGE("combat.creature.ready_to_cast.many", "The %s ready %s (press F to
 HOMM3_MESSAGE("combat.luck.always", "%s are always lucky")
 HOMM3_MESSAGE("combat.acid_breath", "Acid breath reduces the defense of the %s by %i")
 HOMM3_MESSAGE("combat.queue", "Battle Queue")
+HOMM3_MESSAGE("combat.queue.round", "Round")
+HOMM3_MESSAGE("combat.queue.forecast", "Est.")
+HOMM3_MESSAGE("combat.canvas_restore_failed", "Could not restore the adventure screen.")
 
 // Adventure map.
 HOMM3_MESSAGE("kingdom.golems", "Golems")

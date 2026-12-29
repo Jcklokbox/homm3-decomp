@@ -202,7 +202,7 @@ void placePointer(Point at, const Give& give)
     const Place before = whole(g_pointer);
     const float margin = static_cast<float>(window::margin());
     g_pointer = { std::clamp(at.x, -margin, window::kGameWidth + margin - 1.0f),
-                  std::clamp(at.y, 0.0f, window::kHeight - 1.0f) };
+                  std::clamp(at.y, 0.0f, window::height() - 1.0f) };
     if (whole(g_pointer) != before)
         give(pointerAction(Kind::Move, g_pointer));
 }

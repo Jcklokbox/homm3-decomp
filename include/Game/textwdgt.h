@@ -83,9 +83,11 @@ public:
     virtual void zBufferDraw(u16* zBuffer, i32 id) const;
     virtual void Draw() const;
     void SetBackground(const char* back);
+    void SetFittedBackground(i32 edgeX,i32 edgeY) { m_backgroundEdgeX=edgeX; m_backgroundEdgeY=edgeY; }
 
 private:
     Bitmap816* Background;
+    i32 m_backgroundEdgeX=-1,m_backgroundEdgeY=-1;
 };
 
 #endif

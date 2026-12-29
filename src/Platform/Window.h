@@ -8,6 +8,7 @@
 #include <string>
 
 #include "fixed_ints.h"
+#include "Platform/Window.h"
 
 namespace platform {
 struct InputEvent;
@@ -34,7 +35,10 @@ void shutdown();
 // The width follows the shape of the window, from 4:3 to 21:9. The game takes
 // a new one when nothing of it holds a place on the screen (takeMargin).
 const i32 kGameWidth = 800;
-const i32 kHeight = 600;
+const i32 kHeight = platform::kLegacyCanvasHeight; // legacy game source, not current framebuffer
+const i32 kBattleHeight = platform::kBattleCanvasHeight;
+i32 height();
+bool setHeight(i32 height);
 const i32 kMostMargin = 300;
 i32 margin();
 i32 width();

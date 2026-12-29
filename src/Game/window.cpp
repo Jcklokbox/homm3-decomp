@@ -102,7 +102,7 @@ void heroWindow::DarkenShadow() const
     const i32 shadowHeight = height + ShadowBefore + ShadowAfter;
     for (i32 row = 0; row < shadowHeight; ++row) {
         const i32 screenY = top + row;
-        if (screenY < 0 || screenY >= SCREEN_HEIGHT)
+        if (screenY < 0 || screenY >= canvasHeight())
             continue;
         const bool besideWindow = screenY >= y && screenY < y + height;
         const i32 rowCover = ShadowCover(row, shadowHeight) * SHADOW_STRENGTH >> 8;
@@ -393,7 +393,7 @@ void heroWindow::ShowWidgets(i32 lowId, i32 highId) const
                                     top + current->height - 1));
         }
     }
-    area.Clip(SLimitData(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1));
+    area.Clip(SLimitData(0, 0, SCREEN_WIDTH - 1, canvasHeight() - 1));
     if (!area.IsEmpty())
         gpWindowManager->UpdateScreen(area);
 }

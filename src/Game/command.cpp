@@ -649,7 +649,9 @@ static bool canShowCombatLog(const combatManager& manager)
 static bool combatLogUnderPointer(const TCombatWindow& window, const message& msg)
 {
     const auto* controls = dynamic_cast<const TCombatControlSubWindow*>(window.m_controlSubWindow);
-    if (!controls || !controls->m_logVisible || controls->m_queueVisible)
+    // In the extended battle bar the log and queue can both be visible;
+    // the actual rollover widget rectangle remains the click target.
+    if (!controls || !controls->m_logVisible)
         return false;
     const widget* log = controls->m_rolloverWidget;
     if (!log || (log->status & (widget::WIDGET_ACTIVE | widget::WIDGET_DRAWN))
@@ -1091,6 +1093,9 @@ void combatManager::ResetRound()
 
     TurnOffHighlighter(true);
 
+    // A real round begins after tactics, or when the previous real round
+    // exhausts both native selector phases. Do not count placement passes.
+    if (!InPlacementPhase) ++m_turnQueueRound;
     any_action_taken = false;
     in_second_phase = false;
     memset(bCreatureVanish, 0, sizeof(bCreatureVanish));
@@ -1715,7 +1720,7 @@ void combatManager::DoVictory(i32 winningGroup)
     gpMouseManager->ShowPointer(false);
     if (!IsQuickCombat()) {
         gpWindowManager->screenBitmap->Darken(0, 0, SCREEN_WIDTH,
-                                                SCREEN_HEIGHT);
+                                                canvasHeight());
         gpWindowManager->UpdateScreen();
     }
 
@@ -2099,7 +2104,7 @@ void combatManager::GetControl()
 
             mainWindow->DrawWindow(false);
             gpWindowManager->UpdateScreen(0, COMBAT_AREA_HEIGHT,
-                SCREEN_WIDTH, SCREEN_HEIGHT - COMBAT_AREA_HEIGHT);
+                SCREEN_WIDTH, canvasHeight() - COMBAT_AREA_HEIGHT);
         } else {
             mainWindow->m_controlSubWindow->DisableAllButtons();
         }

@@ -40,6 +40,12 @@ bool PLATFORM_CALL onWindowThread();
 // They follow the display's shape in builds with HOMM3_WIDE_SCREEN; in the
 // others there are none.
 i32 windowMargin();
+// Visible combat alone may extend the real source canvas; width and all
+// original 800x600 game coordinates remain unchanged.
+constexpr i32 kLegacyCanvasHeight = 600;
+constexpr i32 kBattleCanvasHeight = 664;
+i32 windowHeight();
+bool setWindowHeight(i32 height);
 // The display changed its shape. The margins are the old ones until the game
 // takes the new ones, which leaves the screen black.
 bool windowMarginWaits();

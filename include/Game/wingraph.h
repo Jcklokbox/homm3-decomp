@@ -39,6 +39,8 @@ void InitGraphics();
 
 // The back buffer as wide as the screen has become.
 void FitBackBuffer();
+// Transactionally preserve the legacy back buffer during visible combat.
+bool SwitchBattleBackBuffer(bool extended);
 
 // Show a part of the back buffer.
 void RobAppBlit(tagRECT* comb_rect);

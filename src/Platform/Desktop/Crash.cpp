@@ -69,7 +69,7 @@ void writeScreen(const char* path)
     if (descriptor < 0)
         return;
     const i32 rowBytes = window::width() * 3;
-    const std::uint32_t imageBytes = rowBytes * window::kHeight;
+    const std::uint32_t imageBytes = rowBytes * window::height();
     u8 header[54] = { 'B', 'M' };
     auto put32 = [&](i32 at, std::uint32_t value) {
         for (i32 i = 0; i < 4; ++i)
@@ -79,13 +79,13 @@ void writeScreen(const char* path)
     put32(10, 54);
     put32(14, 40);
     put32(18, window::width());
-    put32(22, window::kHeight);
+    put32(22, window::height());
     header[26] = 1;
     header[28] = 24;
     put32(34, imageBytes);
     if (write(descriptor, header, sizeof(header)) == sizeof(header)) {
         static u8 row[(window::kGameWidth + 2 * window::kMostMargin) * 3];
-        for (i32 y = window::kHeight - 1; y >= 0; --y) {
+        for (i32 y = window::height() - 1; y >= 0; --y) {
             const std::uint16_t* line = pixels + y * window::width();
             for (i32 x = 0; x < window::width(); ++x) {
                 i32 r = (line[x] >> 11) & 0x1f;

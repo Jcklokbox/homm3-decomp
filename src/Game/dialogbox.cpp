@@ -10,10 +10,10 @@
 #include "winmgr.h"
 
 TDialogBox::TDialogBox(i32 winX, i32 winY, i32 winWidth,
-                       i32 winHeight, u32 winType)
+                       i32 winHeight, u32 winType, i32 firstSkinId)
     : heroWindow(winX, winY, winWidth, winHeight, winType | MESSAGE_BOX)
 {
-    Setup(winX, winY, winWidth, winHeight);
+    SetupSkin(winX, winY, winWidth, winHeight, firstSkinId);
 }
 
 TDialogBox::TDialogBox(u32 winType)
@@ -43,9 +43,15 @@ TDialogBox::~TDialogBox()
 bool TDialogBox::Setup(i32 winX, i32 winY,
                                 i32 winWidth, i32 winHeight)
 {
+    return SetupSkin(winX, winY, winWidth, winHeight, 200);
+}
+
+bool TDialogBox::SetupSkin(i32 winX, i32 winY,
+                           i32 winWidth, i32 winHeight, i32 firstSkinId)
+{
     i32 i;
     i32 j;
-    i32 id = 200;
+    i32 id = firstSkinId;
     x = winX;
     y = winY;
 

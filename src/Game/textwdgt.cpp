@@ -4,6 +4,7 @@
 
 #include "bitmap16.h"
 #include "bitmap816.h"
+#include "nativebitmap.h"
 #include "csprite.h"
 #include "message.h"
 #include "resourcemanager.h"
@@ -226,9 +227,14 @@ void bitmapBackedTextWidget::Draw() const
 {
     i32 drawX = parentWindow->x + x;
     i32 drawY = parentWindow->y + y;
-    i32 blitWidth = min(Background->GetWidth(), width);
-    i32 blitHeight = min(Background->GetHeight(), height);
-    Background->Draw(0, 0, blitWidth, blitHeight,
-                gpWindowManager->screenBitmap, drawX, drawY, false);
+    if (m_backgroundEdgeX>=0 && m_backgroundEdgeY>=0) {
+        drawFittedNativeBitmap(Background,gpWindowManager->screenBitmap,
+            {drawX,drawY,width,height},m_backgroundEdgeX,m_backgroundEdgeY);
+    } else {
+        i32 blitWidth = min(Background->GetWidth(), width);
+        i32 blitHeight = min(Background->GetHeight(), height);
+        Background->Draw(0, 0, blitWidth, blitHeight,
+                    gpWindowManager->screenBitmap, drawX, drawY, false);
+    }
     textWidget::Draw();
 }
