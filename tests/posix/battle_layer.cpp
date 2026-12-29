@@ -18,10 +18,10 @@ int main() {
         const auto bar=queuecard::extendedLayout({g.origin,board,width,nativeH+topClear});
         const std::array cells{bar.surrender,bar.retreat,bar.options,bar.autoCombat,bar.unusedControl,bar.cast,bar.wait,bar.defend};
         auto pixel=[&](int x,int y){return l.paint[y*l.rasterWidth()+x];};
-        check(g.left().x==3&&g.right().x+g.right().width==g.designWidth()-3,"side inset measured from whole viewport");
+        check(g.left().x==3&&g.right().x+g.right().width==g.designWidth()-3&&g.left().width==183&&g.left().height==149,"approved group dimensions and whole viewport inset");
         for(int i=0;i<8;++i){
             const auto a=g.gridCell(i);check(same(cells[i],g.hitCell(i)),"same arranged control and hitbox");
-            check(a.width>=83&&a.height>=68,"fixed image has full free room");
+            check(a.width==(i%2?86:87)&&a.height==69,"exact approved individual button boxes");
             check(cells[i].contains(g.origin+g.nx(a.x+a.width/2),field+ny(a.y+a.height/2)),"hit center");
             Surface tile(a.width,a.height,0,0xffff);l.artwork(tile,a);l.copyTo(&s,a);
         }

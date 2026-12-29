@@ -86,7 +86,7 @@ int main(int argc,char**){
   const CSprite* chosen=i==4?nullptr:&sprite;
   check(battlebutton::draw(chosen,0,nullptr,&native,r),"native DEF");
   Bitmap16Bit physical(a.width,a.height);physical.FillRect(0,0,a.width,a.height,leather);
-  check(battlebutton::draw(chosen,0,nullptr,&physical,{0,0,a.width,a.height},true),"physical DEF");
+  check(battlebutton::draw(chosen,0,nullptr,&physical,{0,0,a.width,a.height},true,i),"physical DEF");
   layer.remember(&native,r);layer.artwork(physical,a);
  }
  const auto q=queuecard::cards(true,15,0);
@@ -117,7 +117,17 @@ int main(int argc,char**){
  check(!gold(physical(0,50))&&!gold(physical(1459,50))&&!gold(physical(730,155)),"no shared side/bottom frame");
  check(goldNear(100,147)&&goldNear(1400,147),"both bottom group frames rendered, no black half");
  const auto a=bl::gridCell(1);
- const auto f=battlebutton::fitWhole({0,0,48,36},battlebutton::artworkBox(a,true));
+ const auto f=battlebutton::fitWhole({0,0,48,36},battlebutton::artworkBox(a,true,1));
+ for(int slot=0;slot<8;++slot) {
+    const auto cell=bl::gridCell(slot);
+    const auto fit=battlebutton::fitWhole({0,0,48,36},battlebutton::artworkBox(cell,true,slot));
+    const int expected=battlebutton::broad(slot)?80:slot%2?83:84;
+    check(fit.width==expected&&fit.height==expected*36/48,"unchanged V23 DEF artwork dimensions");
+    check(fit.x>cell.x&&fit.y>cell.y&&fit.x+fit.width<cell.x+cell.width&&fit.y+fit.height<cell.y+cell.height,
+          "the individual dark contour owns separate pixels");
+    check(layer.output[cell.y*bl::W+cell.x+1]==bl::argb(battlebutton::outlineLit),"exact dark top edge");
+    check(layer.output[(cell.y+cell.height-1)*bl::W+cell.x+1]==bl::argb(battlebutton::outlineShadow),"exact dark bottom edge");
+ }
  auto green=[](u32 c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return g>125&&g>r+50&&g>b+50;};
  // Cross continuity after actual presentation, not presence of two pieces.
  const int x=f.x+f.width/2,y=f.y+f.height/2;

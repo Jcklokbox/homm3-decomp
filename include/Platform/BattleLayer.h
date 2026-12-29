@@ -23,7 +23,7 @@ struct Geometry {
     constexpr int designWidth() const {return designFor(width);}
     constexpr auto columns() const {
         return uilayout::arrange({3,0,designWidth()-6,149},uilayout::Axis::Row,
-            std::array{uilayout::fixed(177),uilayout::fill(),uilayout::fixed(177)},1);
+            std::array{uilayout::fixed(183),uilayout::fill(),uilayout::fixed(183)},1);
     }
     constexpr auto center() const {
         return uilayout::arrange(columns()[1],uilayout::Axis::Column,

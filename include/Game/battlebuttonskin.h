@@ -19,11 +19,14 @@ constexpr Rect fitWhole(Rect source,Rect content) {
 // Preserve native aspect for every resource, not a distorted extraction.
 constexpr bool broad(int slot) {return slot==3||slot==5;}
 constexpr Rect artworkBox(Rect cell,bool design,int slot=-1) {
-    auto r=uilayout::anchor(cell,design?(broad(slot)?80:84):(broad(slot)?44:46),
-                              design?(broad(slot)?60:63):(broad(slot)?33:35),
+    // Keep the exact V23 authored footprint (the two columns previously
+    // rounded to 84 and 83 design px). The new dark border has its own
+    // pixels, not pixels taken away from the icon.
+    const int w=design?(broad(slot)?80:slot>=0&&slot%2?83:84):(broad(slot)?44:46);
+    const int h=design?(w*36+47)/48:(broad(slot)?33:35);
+    auto r=uilayout::anchor(uilayout::inset(cell,{1,1,1,1}),w,h,
                               uilayout::Align::Center,uilayout::Align::Center);
-    // Leave more air beneath the shield and hourglass, as measured.
-    if(design)r.y-=std::clamp(r.y-cell.y-1,0,2);
+    if(slot==6||slot==7)r.y-=std::clamp(r.y-cell.y-1,0,1);
     return r;
 }
 inline u16 median(std::vector<u16> values) {
@@ -44,17 +47,25 @@ constexpr u16 shade565(u16 c,int percent) {
     const int b=std::min(31,int(c&31)*percent/100);
     return static_cast<u16>(r<<11|g<<5|b);
 }
-// An unsupported slot is a recessed inactive field, not a black hole,
-// clickable action or borrowed icon. This uses the same native material.
+// Separate, single-pixel dark individual contour from the approved
+// candidate. It adjoins the common gold rails, never covers the DEF.
+constexpr u16 outlineLit=0x20a1,outlineShadow=0x1040;
+inline void darkOutline(Bitmap16Bit& dest,Rect cell) {
+    dest.FillRect(cell.x,cell.y,cell.width,1,outlineLit);
+    dest.FillRect(cell.x,cell.y,1,cell.height,outlineLit);
+    dest.FillRect(cell.x,cell.y+cell.height-1,cell.width,1,outlineShadow);
+    dest.FillRect(cell.x+cell.width-1,cell.y,1,cell.height,outlineShadow);
+}
+// An unsupported slot is recessed and inactive; no fake action.
 inline void emptyCell(Bitmap16Bit& dest,Rect cell) {
     for(int y=cell.y;y<cell.y+cell.height;++y)for(int x=cell.x;x<cell.x+cell.width;++x) {
         auto* p=dest.GetMap(x,y);*p=shade565(*p,78);
     }
-    constexpr u16 top=0x9cb1,shadow=0x1882;
-    dest.FillRect(cell.x,cell.y,cell.width,1,top);
-    dest.FillRect(cell.x,cell.y,1,cell.height,shade565(top,70));
-    dest.FillRect(cell.x,cell.y+cell.height-1,cell.width,1,shadow);
-    dest.FillRect(cell.x+cell.width-1,cell.y,1,cell.height,shadow);
+    if(cell.width>2&&cell.height>2) {
+        dest.FillRect(cell.x+1,cell.y+1,cell.width-2,1,0x9cb1);
+        dest.FillRect(cell.x+1,cell.y+1,1,cell.height-2,0x62a9);
+    }
+    darkOutline(dest,cell);
 }
 inline void joinEdges(Bitmap16Bit& dest,Rect fit,Rect cell) {
     std::vector<u16> top,bottom,left,right;
@@ -65,22 +76,23 @@ inline void joinEdges(Bitmap16Bit& dest,Rect fit,Rect cell) {
         left.push_back(*dest.GetMap(fit.x,y));right.push_back(*dest.GetMap(fit.x+fit.width-1,y));
     }
     const u16 t=median(top),b=median(bottom),l=median(left),r=median(right);
-    for(int y=cell.y;y<cell.y+cell.height;++y)
-        for(int x=cell.x;x<cell.x+cell.width;++x) {
+    for(int y=cell.y+1;y<cell.y+cell.height-1;++y)
+        for(int x=cell.x+1;x<cell.x+cell.width-1;++x) {
             if(fit.contains(x,y))continue;
-            // Corners use native top/bottom colour; no independent border
-            // or gold stroke is drawn around the content.
+            // Corners use native top/bottom colour; the separate dark
+            // contour sits entirely outside this content.
             // A narrow relief transition rather than a broad flat
             // grey/black bar. At the joint use the actual edge hue;
             // toward the shared rail darken the lit side and lift the
             // shadow very slightly, preserving its native hue.
             u16 color;
-            if(y<fit.y)color=shade565(t,std::max(52,100-26*(fit.y-y)));
-            else if(y>=fit.y+fit.height)color=shade565(b,std::min(170,100+14*(y-(fit.y+fit.height)+1)));
-            else if(x<fit.x)color=shade565(l,std::max(55,100-23*(fit.x-x)));
-            else color=shade565(r,std::min(155,100+13*(x-(fit.x+fit.width)+1)));
+            if(y<fit.y)color=shade565(t,std::max(45,73-15*(fit.y-y)));
+            else if(y>=fit.y+fit.height)color=shade565(b,std::min(130,100+12*(y-(fit.y+fit.height)+1)));
+            else if(x<fit.x)color=shade565(l,std::max(45,80-15*(fit.x-x)));
+            else color=shade565(r,std::min(130,100+12*(x-(fit.x+fit.width)+1)));
             *dest.GetMap(x,y)=color;
         }
+    darkOutline(dest,cell);
 }
 template<class Read> inline bool paintFrame(int w,int h,Read read,Bitmap16Bit& dest,Rect cell,bool design,int slot) {
     if(w<=0||h<=0||cell.width<=0||cell.height<=0||cell.x<-dest.GetMargin()||cell.y<0||
