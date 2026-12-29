@@ -12,15 +12,20 @@ constexpr int W=1460,H=156, nativeW=800,nativeH=85,board=556,topClear=2,field=bo
 // three independent groups, with a narrow neutral gap above and below.
 // Reclaim the removed decorative perimeter for real button area.
 constexpr Rect left{2,0,183,154}, right{1274,0,184,154}, logBox{186,102,1087,52};
+// Each border, free inset and gap owns its own pixels. The whole
+// DEF is a content image, not a nine-slice skin.
+constexpr int groupBorder=4,groupPadding=2,buttonGap=3,buttonBorder=2,buttonPadding=1;
 constexpr Rect gridCell(int i) {
     const Rect group=i<4?left:right;
-    const int a=group.x+4, b=group.x+group.width-4, mid=(a+b+1)/2;
-    constexpr int edge=4,gap=1;
-    const int innerHeight=group.height-2*edge;
-    const int top=(innerHeight-gap+1)/2;
-    const bool first=i%4<2;
-    return {i%2?mid:a,first?edge:edge+top+gap,
-            i%2?b-mid:mid-a,first?top:innerHeight-gap-top};
+    constexpr int inset=groupBorder+groupPadding;
+    const int innerW=group.width-2*inset,innerH=group.height-2*inset;
+    const int firstW=(innerW-buttonGap+1)/2,firstH=(innerH-buttonGap+1)/2;
+    const bool leftCell=!(i%2),topCell=i%4<2;
+    return {group.x+inset+(leftCell?0:firstW+buttonGap),group.y+inset+(topCell?0:firstH+buttonGap),
+            leftCell?firstW:innerW-buttonGap-firstW,topCell?firstH:innerH-buttonGap-firstH};
+}
+constexpr Rect buttonContent(Rect cell,int border=buttonBorder,int padding=buttonPadding) {
+    return uilayout::inset(cell,{border+padding,border+padding,border+padding,border+padding});
 }
 constexpr Rect card(int slot) {
     // Chromium stores the .33 gap as 21/64 of a pixel.
@@ -35,13 +40,9 @@ constexpr Rect hitCell(int i) {
     const auto py=px; // uniform game scaling, round at the outer edge only
     return {px(r.x),field+py(r.y),px(r.x+r.width)-px(r.x),py(r.y+r.height)-py(r.y)};
 }
-constexpr Rect art(int i) {
-    auto r=gridCell(i);
-    // A single shared vertical separator, inside the first column's end.
-    // The horizontal separator already owns a row in the grid.
-    if(!(i%2)) --r.width;
-    return r;
-}
+// The paint and pointer own the same complete button box. Content
+// is inset strictly inside that box and all artwork is fitted to it.
+constexpr Rect art(int i) {return gridCell(i);}
 constexpr int nx(int x) { return (2*x+1)*nativeW/(2*W); }
 constexpr int ny(int y) { return (2*y+1)*nativeH/(2*H); }
 constexpr u32 argb(u16 s) {
@@ -85,11 +86,15 @@ struct Layer {
         // perimeter. Only the independent widget groups have gold trim.
         const u32 bevel[]={0xff423619,0xffa78942,0xffd2b460,0xffe1c982};
         for(auto group:{left,right}) {
+            // Explicitly own the free spacing pixels too. Sampling the
+            // untouched native leather before buttons draw prevents the
+            // quantized logical fallback from bleeding into the narrow
+            // physical gaps at noninteger scale (especially FSR).
+            for(int y=group.y;y<group.y+group.height;++y)
+                for(int x=group.x;x<group.x+group.width;++x)
+                    paint[y*W+x]=argb(*screen->GetMap(nx(x),field+ny(y)));
             trim(group,bevel,true);
-            const int x=gridCell(group.x==left.x?1:5).x;
-            const auto top=gridCell(group.x==left.x?0:4);
-            fill({x-1,4,1,group.height-8},0xffc9b176);
-            fill({group.x+4,top.y+top.height,group.width-8,1},0xffc9b176);
+            // No shared separator and no panel-wide trim.
         }
     }
     void logTrim() {

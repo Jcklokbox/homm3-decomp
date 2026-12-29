@@ -23,6 +23,9 @@
 #include "Platform/Notice.h"
 #include "Platform/Program.h"
 #include "Platform/Random.h"
+#ifdef __linux__
+#include "Game/battleuidiagnostic.h"
+#endif
 
 static bool AppInit();
 static void AppEvent(const platform::InputEvent& event);
@@ -31,6 +34,10 @@ static void SetMenus(platform::Menu menu, i32 enabled);
 
 i32 PLATFORM_CALL AppMain(const char* commandLine)
 {
+#ifdef __linux__
+    if(const auto* png=getenv("HOMM3_RENDER_BATTLE_UI"); png && *png)
+        return renderBattleUIDiagnostic(png);
+#endif
     memset(gcCommandLine, 0, sizeof(gcCommandLine));
     strncpy(gcCommandLine, commandLine, sizeof(gcCommandLine) - 1);
     if (!EarlySetup())

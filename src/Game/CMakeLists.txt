@@ -174,5 +174,8 @@ target_sources(Heroes3 PRIVATE
   wingraph.cpp
   winmgr.cpp)
 
+if(HOMM3_PLATFORM STREQUAL "Linux")
+  target_sources(Heroes3 PRIVATE battleuidiagnostic.cpp)
+endif()
 target_link_libraries(Heroes3 PRIVATE GameRules GameTables PosixMain zlib)
 homm3_platform_program(Heroes3 "Heroes III")

@@ -2,6 +2,7 @@
 // native button frames are scaled once, never tiled in the middle.
 #include "Game/nativecombatframe.h"
 #include "Game/nativesprite.h"
+#include "Game/battlebuttonskin.h"
 #include "Game/queuecard.h"
 #include "Game/nativeskin.h"
 #include "cspriteframe.h"
@@ -74,21 +75,35 @@ void wholeDef()
         }
         check(head&&foot&&!repeat,"complete unique icon top/bottom rendered once");
     }
+    // New counterexample: one connected opaque cross touches all four
+    // source edges, including the forbidden V20 two-pixel strips.
+    CSprite crossing("cross.def",RType_interface,sw,sh);
+    crossing.AllocateSeq(0,1);crossing.SetPalette(palette.Palette);
+    std::vector<u8> cross(sw*sh,10);
+    for(int y=0;y<sh;++y)for(int x=0;x<sw;++x)
+        if((x>=22&&x<27)||(y>=16&&y<21))cross[y*sw+x]=14;
+    auto crossFrame=std::make_unique<CSpriteFrame>("cross",sw,sh,cross.data(),cross.size());
+    crossFrame->Encode(eEncodeGeneralRLE);crossing.AddFrame(0,crossFrame.get());
     for(i32 state=0;state<3;++state) {
-        const auto a=battlelayer::art(1);
+        const auto a=battlelayer::gridCell(1);
+        const uilayout::Rect dst{0,0,a.width,a.height};
         Bitmap16Bit tile(a.width,a.height);
         tile.FillRect(0,0,a.width,a.height,guard);
-        check(nativesprite::drawBeveledButton(&sprite,state,&tile,{0,0,a.width,a.height},4),"native bevel plus aspect-fit artwork");
-        for(int x=5;x<a.width-5;++x)for(int y=0;y<4;++y)
-            check(*tile.GetMap(x,y)==palette.Palette[state==1?12:11],"fixed four-pixel highlight");
-        bool head=false,foot=false;
-        for(int x=4;x<a.width-4;++x)for(int y=4;y<a.height-4;++y){
-            head|=*tile.GetMap(x,y)==palette.Palette[state==1?15:13];
-            foot|=*tile.GetMap(x,y)==palette.Palette[14];
-        }
-        check(head&&foot,"whole icon fits, no lost head or foot");
+        check(battlebutton::draw(&sprite,state,nullptr,&tile,dst,true),"complete state frame");
+        check(*tile.GetMap(0,0)==0x2104 && *tile.GetMap(1,1)==0xd5d0,
+              "outer border independent of native image");
+        tile.FillRect(0,0,a.width,a.height,guard);
+        check(battlebutton::draw(&crossing,0,nullptr,&tile,dst,true),"edge-crossing frame");
+        const auto fit=battlebutton::fitWhole({0,0,sw,sh},battlelayer::buttonContent(dst));
+        const int x=fit.x+fit.width/2,y=fit.y+fit.height/2;
+        for(int i=fit.y;i<fit.y+fit.height;++i)
+            check(*tile.GetMap(x,i)==palette.Palette[14],"complete vertical icon to both edges, no torn tip");
+        for(int i=fit.x;i<fit.x+fit.width;++i)
+            check(*tile.GetMap(i,y)==palette.Palette[14],"complete horizontal icon to both edges, no torn sides");
+        for(int j=0;j<a.height;++j)for(int i=0;i<a.width;++i)
+            if(!fit.contains(i,j))check(*tile.GetMap(i,j)!=palette.Palette[14],"no art outside fitted image");
     }
-    std::puts("Old tiled duplication reproduced; actual normal/pressed/disabled native bevel and complete icon render");
+    std::puts("Whole DEF in explicit content box: connected cross reaches all source edges and remains connected, normal/pressed/disabled states and contours passed");
 }
 void rail()
 {

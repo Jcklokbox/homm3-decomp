@@ -6,6 +6,7 @@
 #include "../../src/Platform/Window.h"
 #include "Game/queuecard.h"
 #include "Game/nativesprite.h"
+#include "Game/battlebuttonskin.h"
 #include "cspriteframe.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -57,6 +58,9 @@ int main(int argc,char**){
   else if(y>=34||x>=46)raw[y*48+x]=12;
   else if(x>=15&&x<33&&y>=3&&y<7)raw[y*48+x]=13;
   else if(x>=15&&x<33&&y>=29&&y<33)raw[y*48+x]=14;
+  // One connected cross touches every edge and is intentionally painted
+  // after the bevel, so the V20 split would tear it apart.
+  if((x>=22&&x<27)||(y>=16&&y<21))raw[y*48+x]=14;
  }
  CSprite sprite("synthetic.def",RType_interface,48,36);sprite.AllocateSeq(0,1);sprite.SetPalette(palette.Palette);
  auto frame=std::make_unique<CSpriteFrame>("test",48,36,raw.data(),raw.size());
@@ -64,10 +68,10 @@ int main(int argc,char**){
  auto& layer=bl::panel();layer.begin(&native);
  for(int i=0;i<8;++i){
   const auto r=bl::hitCell(i),a=bl::art(i);
-  if(i==4){native.Darken(r.x,r.y,r.width,r.height);layer.remember(&native,r);continue;}
-  check(nativesprite::drawBeveledButton(&sprite,0,&native,r,2),"native DEF");
+  const CSprite* chosen=i==4?nullptr:&sprite;
+  check(battlebutton::draw(chosen,0,nullptr,&native,r,false),"native DEF");
   Bitmap16Bit physical(a.width,a.height);physical.FillRect(0,0,a.width,a.height,leather);
-  check(nativesprite::drawBeveledButton(&sprite,0,&physical,{0,0,a.width,a.height},4),"physical DEF");
+  check(battlebutton::draw(chosen,0,nullptr,&physical,{0,0,a.width,a.height},true),"physical DEF");
   layer.remember(&native,r);layer.artwork(physical,a);
  }
  const auto q=queuecard::cards(true,15,0);
@@ -78,6 +82,7 @@ int main(int argc,char**){
  for(int y=0;y<height();++y)std::copy_n(native.GetMap(0,y),800,screen()+y*width());
  check(drawForTest(),"production presentation");
  SDL_Surface* image=SDL_RenderReadPixels(renderer,nullptr);check(image!=nullptr,"physical readback");
+ if(const char* out=std::getenv("HOMM3_PANEL_TEST_BMP"))check(SDL_SaveBMP(image,out),"save actual synthetic render");
  SDL_FRect viewport{};int ow=0,oh=0;check(SDL_GetRenderLogicalPresentationRect(renderer,&viewport)&&SDL_GetRenderOutputSize(renderer,&ow,&oh),"viewport");
  const bool full=image->w==ow && image->h==oh;
  auto sample=[&](float x,float y){
@@ -95,18 +100,22 @@ int main(int argc,char**){
  check(gold(physical(200,2))&&gold(physical(40,2))&&gold(physical(1400,2)),"both sides and top card bevel intact");
  check(!gold(physical(0,50))&&!gold(physical(1459,50))&&!gold(physical(730,155)),"no shared side/bottom frame");
  check(close(physical(100,151),physical(1400,151)),"both sides rendered, no black half");
- const auto a=bl::art(1);
- int headHits=0,footHits=0,bevelHits=0;
- for(int y=0;y<a.height;++y)for(int x=0;x<a.width;++x){
-  auto p=physical(a.x+x,a.y+y);
-  if(y<4&&x>5&&x<a.width-5)bevelHits+=gold(p);
-  if(y>=4&&y<a.height-4&&x>=4&&x<a.width-4){
-   headHits+=close(p,bl::argb(head));footHits+=close(p,bl::argb(foot));
-  }
- }
- check(headHits>40&&footHits>40&&bevelHits>100,"actual top and bottom icon fully visible, native fixed bevel");
+ const auto a=bl::gridCell(1);
+ const auto f=battlebutton::fitWhole({0,0,48,36},bl::buttonContent(a));
+ auto green=[](u32 c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return g>125&&g>r+50&&g>b+50;};
+ // Cross continuity after actual presentation, not presence of two pieces.
+ const int x=f.x+f.width/2,y=f.y+f.height/2;
+ for(int j=f.y+1;j<f.y+f.height-1;++j)check(green(physical(x,j)),"whole vertical stroke");
+ for(int i=f.x+1;i<f.x+f.width-1;++i)check(green(physical(i,y)),"whole horizontal stroke");
+ auto first=bl::gridCell(0),down=bl::gridCell(2);
+ check(close(physical(first.x+first.width+1,y),bl::argb(leather)),"visible vertical gap");
+ check(close(physical(first.x+first.width/2,first.y+first.height+1),bl::argb(leather)),"visible horizontal gap");
+ check(down.y-first.y-first.height==bl::buttonGap,"gap owned by group background");
+ check(close(physical(first.x+first.width/2,bl::left.y+bl::groupBorder),bl::argb(leather))||
+       close(physical(first.x+first.width/2,bl::left.y+bl::groupBorder+1),bl::argb(leather)),"positive group padding after raster projection");
+ check(!green(physical(a.x+a.width/2,a.y+1)),"content cannot overpaint outer contour");
  if(const char* out=std::getenv("HOMM3_PANEL_TEST_BMP"))check(SDL_SaveBMP(image,out),"save actual synthetic render");
- std::printf("Production SDL frame %dx%d: top clearance, independent borders, no outer frame, complete icon %d/%d and bevel %d samples\n",image->w,image->h,headHits,footHits,bevelHits);
+ std::printf("Production SDL frame %dx%d: top clearance, independent borders, actual free padding/gap and connected edge-crossing DEF (%dx%d) passed\n",image->w,image->h,f.width,f.height);
  SDL_DestroySurface(image);layer.clear();check(platform::setWindowHeight(kHeight),"exit battle");
  platform::releaseSurface(front);platform::host::shutdown();return 0;
 }

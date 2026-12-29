@@ -51,7 +51,8 @@ constexpr BarLayout extendedLayout(Rect bar)
             const auto designGroup=start==0?battlelayer::left:battlelayer::right;
             cell.x=group.x+(base.x-logical(designGroup.x))+(cell.x-base.x);
             cell.y=group.y+(base.y-battlelayer::field)+(cell.y-base.y);
-            if (k>=2) cell.height=group.y+group.height-2-cell.y;
+            // Additional logical height in nonstandard test layouts does
+            // not resize the controls or collapse their intentional gap.
             result[k]=cell;
         }
         return result;

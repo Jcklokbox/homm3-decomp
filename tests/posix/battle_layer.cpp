@@ -27,23 +27,30 @@ int main() {
     std::size_t checked=0;
     for(int i=0;i<8;++i) {
         auto r=gridCell(i);
-        check(r.width>=87 && r.height>=72,"extra button space");
+        check(r.width>=84 && r.height>=69,"contained button size");
         check(!art(i).contains(r.x+r.width,r.y),"art bounded");
         check(same(regions[i],hitCell(i)),"one grid for paint and hit testing");
         check(regions[i].contains(nx(r.x+r.width/2),field+ny(r.y+r.height/2)),"hit center");
         auto a=art(i);
         for(int y=a.y;y<a.y+a.height;++y)
             for(int col=a.x;col<a.x+a.width;++col) {
-                check(!pixel(col,y),"no stroke inside button artwork");
+                check(pixel(col,y)==argb(0x41c3),"uncovered cell is plain native leather before content");
                 ++checked;
             }
-        if(i==4) continue;
         Surface tile(a.width,a.height,0xffff);
         l.artwork(tile,a);
     }
     for(auto g:{left,right}) {
-        for(int y=g.y;y<g.y+g.height;++y)for(int x=g.x;x<g.x+g.width;++x)
-            check(bool(pixel(x,y))!=art(4).contains(x,y),"group coverage / empty socket");
+        int first=g.x==left.x?0:4;
+        for(int y=g.y;y<g.y+g.height;++y)for(int x=g.x;x<g.x+g.width;++x) {
+            bool border=x<g.x+groupBorder||x>=g.x+g.width-groupBorder||
+                        y<g.y+groupBorder||y>=g.y+g.height-groupBorder;
+            bool cell=false;for(int i=first;i<first+4;++i)cell|=gridCell(i).contains(x,y);
+            if(!border&&!cell)check(pixel(x,y)==argb(0x41c3),"free padding and gaps remain untouched leather");
+        }
+        auto a=gridCell(first),next=gridCell(first+1),c=gridCell(first+2);
+        check(next.x-(a.x+a.width)==buttonGap && c.y-(a.y+a.height)==buttonGap &&
+              a.x-g.x-groupBorder==groupPadding && a.y-g.y-groupBorder==groupPadding,"real gap and free pad");
     }
     l.queue(15);
     l.logTrim();
