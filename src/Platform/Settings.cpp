@@ -99,7 +99,7 @@ bool unquote(const std::string& line, std::string::size_type& at, std::string& o
     return false;
 }
 
-void save(const Keys& keys)
+bool save(const Keys& keys, bool report = true)
 {
     // Written beside the old file and renamed over it, so that a run that
     // ends here leaves the settings it had.
@@ -144,8 +144,13 @@ void save(const Keys& keys)
         error = std::make_error_code(std::errc::io_error);
     else
         std::filesystem::rename(next, filePath(), error);
-    if (error)
-        platform::host::report("settings", "cannot write %s: %s", filePath().c_str(), error.message().c_str());
+    if (error) {
+        if (report)
+            platform::host::report("settings", "cannot write %s: %s", filePath().c_str(), error.message().c_str());
+        else
+            platform::host::log("cannot write settings: %s", error.message().c_str());
+    }
+    return !error;
 }
 
 // A number of the file in hexadecimal; false when text is not one.
@@ -337,6 +342,25 @@ void writeNumber(Settings settings, const char* name, const void* number)
     value.type = REG_DWORD;
     value.data.assign(bytes, bytes + 4);
     store(settings, name, value);
+}
+
+bool writeNumberChecked(const char* path, const char* name, const void* number)
+{
+    // Work on a copy: unlike the legacy write, an unsuccessful disk
+    // replacement must not seem saved when another dialog reads settings.
+    Keys candidate = storedNow();
+    const std::string full = std::string(kRoot) + path;
+    Key& key = candidate[folded(full)];
+    key.name = full;
+    const u8* bytes = static_cast<const u8*>(number);
+    Value value;
+    value.type = REG_DWORD;
+    value.data.assign(bytes, bytes + 4);
+    key.values[folded(name)] = std::make_pair(std::string(name), std::move(value));
+    if (!save(candidate, false))
+        return false;
+    stored() = std::move(candidate);
+    return true;
 }
 
 // The size often leaves out the terminator; the registry adds one.

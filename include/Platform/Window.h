@@ -53,6 +53,22 @@ bool graphicsSettingsAvailable();
 GraphicsFilter graphicsFilter();
 GraphicsFilter effectiveGraphicsFilter();
 bool setGraphicsFilter(GraphicsFilter filter);
+
+// One reversible live filter preview. It never writes preferences unless
+// commit succeeds; cancel/destruction restores the previous requested and
+// actual filter. On save failure commit restores that preview snapshot and
+// returns false. Width changes are forbidden until this transaction ends.
+class GraphicsFilterPreview {
+public:
+    GraphicsFilterPreview();
+    ~GraphicsFilterPreview();
+    GraphicsFilterPreview(const GraphicsFilterPreview&) = delete;
+    GraphicsFilterPreview& operator=(const GraphicsFilterPreview&) = delete;
+    bool active() const;
+    bool preview(GraphicsFilter filter);
+    bool commit();
+    bool cancel();
+};
 // 0 follows the window shape; the other supported values are fixed source
 // widths (always 600 high). The game adopts a pending width at its next safe
 // FitScreen boundary, which cannot occur under the graphics dialog.

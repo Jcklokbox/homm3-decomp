@@ -503,17 +503,142 @@ i32 main(i32 argc, char** argv)
         check(!platform::setGraphicsFilter(static_cast<GraphicsFilter>(99))
               && platform::graphicsFilter() == GraphicsFilter::Linear,
               "graphics settings: invalid filter rejected");
+
+        const std::filesystem::path registry = std::filesystem::path(platform::host::userRoot()) / "registry.reg";
+        const auto savedBytes = [&] {
+            std::ifstream file(registry, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
+        const auto storedFilter = [] {
+            platform::Settings key;
+            i32 filter = -1;
+            if (platform::openSettingsToRead(
+                    "Software\\New World Computing\\Heroes III Complete\\New World", &key)) {
+                u32 size = sizeof(filter);
+                if (!platform::readSetting(key, "Picture filter", &filter, &size) || size != sizeof(filter))
+                    filter = -1;
+                platform::closeSettings(key);
+            }
+            return filter;
+        };
+        const std::string linearSaved = savedBytes();
+        {
+            platform::GraphicsFilterPreview preview;
+            check(preview.active() && preview.preview(GraphicsFilter::Nearest)
+                  && platform::graphicsFilter() == GraphicsFilter::Nearest
+                  && platform::effectiveGraphicsFilter() == GraphicsFilter::Nearest,
+                  "graphics preview switches the live runtime filter");
+            check(storedFilter() == static_cast<i32>(GraphicsFilter::Linear)
+                  && savedBytes() == linearSaved,
+                  "preview does not modify saved preferences");
+            platform::GraphicsFilterPreview nested;
+            check(!nested.active() && !platform::setGraphicsFilter(GraphicsFilter::Fsr)
+                  && !platform::setGraphicsWidthSetting(960),
+                  "nested preview, immediate persist and width change blocked");
+            check(!preview.preview(static_cast<GraphicsFilter>(99))
+                  && platform::graphicsFilter() == GraphicsFilter::Nearest,
+                  "invalid preview leaves current preview untouched");
+            drawPicture();
+            SDL_Delay(6);
+            platform::window::present();
+            check(preview.cancel() && !preview.active()
+                  && platform::graphicsFilter() == GraphicsFilter::Linear
+                  && platform::effectiveGraphicsFilter() == GraphicsFilter::Linear
+                  && savedBytes() == linearSaved,
+                  "cancel restores requested/effective filter without any write");
+        }
+        {
+            platform::GraphicsFilterPreview accepted;
+            check(accepted.active() && accepted.preview(GraphicsFilter::Nearest)
+                  && savedBytes() == linearSaved && accepted.commit() && !accepted.active(),
+                  "accept commits the active preview only");
+            check(storedFilter() == static_cast<i32>(GraphicsFilter::Nearest),
+                  "accepted preview persisted");
+        }
         check(platform::setGraphicsFilter(GraphicsFilter::Fsr)
               && platform::graphicsFilter() == GraphicsFilter::Fsr,
               "graphics settings: restore FSR request, allowing fallback");
         drawPicture();
         platform::window::presentStanding();
+
+        // The previous effective path might be an actual FSR shader or a
+        // native fallback. Either must be restored exactly by an early exit.
+        const GraphicsFilter fsrEffective = platform::effectiveGraphicsFilter();
+        const std::string fsrSaved = savedBytes();
+        {
+            platform::GraphicsFilterPreview preview;
+            check(preview.active() && preview.preview(GraphicsFilter::Nearest),
+                  "preview away from FSR");
+            drawPicture();
+            platform::window::screen()[100] ^= 0xffff;
+            platform::window::markDirty(1);
+            SDL_Delay(6);
+            platform::window::present();
+            check(preview.preview(GraphicsFilter::Fsr)
+                  && platform::effectiveGraphicsFilter() == fsrEffective,
+                  "returning to original request restores original effective path");
+            SDL_Delay(6);
+            platform::window::present();
+            check(preview.preview(GraphicsFilter::Linear), "preview another path");
+            platform::window::screen()[120] ^= 0xffff;
+            platform::window::markDirty(1);
+            // Implicit cancellation simulates an exception or network close.
+        }
+        drawPicture();
+        SDL_Delay(6);
+        platform::window::present();
+        check(platform::graphicsFilter() == GraphicsFilter::Fsr
+              && platform::effectiveGraphicsFilter() == fsrEffective && savedBytes() == fsrSaved,
+              "destructor restores the original shader/fallback and preferences");
+
+        // Force an actual atomic settings write failure without touching
+        // the old registry. The in-memory value and pending width must
+        // likewise remain the original ones, not merely report success.
+        const std::filesystem::path obstruction = registry.string() + ".new";
+        std::error_code fileError;
+        std::filesystem::remove(obstruction, fileError);
+        fileError.clear();
+        const bool blocked = std::filesystem::create_directory(obstruction, fileError);
+        check(blocked && !fileError, "block the temporary settings file");
+        if (blocked) {
+            {
+                platform::GraphicsFilterPreview preview;
+                check(preview.active() && preview.preview(GraphicsFilter::Nearest)
+                      && !preview.commit() && !preview.active(),
+                      "failed filter save rolls back and reports failure");
+                check(platform::graphicsFilter() == GraphicsFilter::Fsr
+                      && platform::effectiveGraphicsFilter() == fsrEffective
+                      && storedFilter() == static_cast<i32>(GraphicsFilter::Fsr)
+                      && savedBytes() == fsrSaved,
+                      "failed save restores renderer and retains disk/in-memory preferences");
+            }
+#if HOMM3_WIDE_SCREEN
+            const i32 widthBefore = platform::graphicsWidthSetting();
+            const i32 sourceBefore = platform::window::width();
+            const bool pendingBefore = platform::windowMarginWaits();
+            check(!platform::setGraphicsWidthSetting(widthBefore == 960 ? 800 : 960)
+                  && platform::graphicsWidthSetting() == widthBefore
+                  && platform::window::width() == sourceBefore
+                  && platform::windowMarginWaits() == pendingBefore
+                  && savedBytes() == fsrSaved,
+                  "failed width save neither posts nor applies a source-size change");
+#endif
+            std::filesystem::remove(obstruction, fileError);
+        }
 #if HOMM3_WIDE_SCREEN
         const i32 before = platform::window::width();
         check(platform::setGraphicsWidthSetting(960)
               && platform::graphicsWidthSetting() == 960
               && platform::window::width() == before,
               "graphics settings: width remains unchanged until safe fit");
+        {
+            platform::GraphicsFilterPreview held;
+            check(held.active() && !platform::windowMarginWaits(),
+                  "pending source resize waits outside an active preview");
+            platform::takeWindowMargin();
+            check(platform::window::width() == before, "preview retains source-sized shaders");
+        }
+        check(platform::windowMarginWaits(), "pending resize becomes visible after preview");
         platform::takeWindowMargin();
         check(platform::window::width() == 960,
               "graphics settings: fixed 960x600 applied");

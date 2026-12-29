@@ -5,11 +5,14 @@
 #include "adventuremapwindow.h"
 #include "advmgr.h"
 #include "border.h"
+#include "bitmap16.h"
+#include "bitmap816.h"
 #include "button.h"
 #include "cmbtmgr.h"
 #include "dialogbox.h"
 #include "exec.h"
 #include "game.h"
+#include "graphicsoptions.h"
 #include "iconwdgt.h"
 #include "kb.h"
 #include "language.h"
@@ -18,6 +21,7 @@
 #include "misc.h"
 #include "prefs.h"
 #include "remote.h"
+#include "resourcemanager.h"
 #include "netmsg.h"
 #include "sample.h"
 #include "soundmgr.h"
@@ -27,6 +31,7 @@
 #include "textwdgt.h"
 #include "widget.h"
 #include "winmgr.h"
+#include "wingraph.h"
 #include "Platform/Window.h"
 
 // When this window opens, the adventure screen's status line shows a copy
@@ -46,9 +51,137 @@ static i32 shownAdventureHelp()
     return -1;
 }
 
+// Reuse the actual dialog leather at runtime. Repeating/cropping its native
+// bitmap keeps the texture scale constant in both the 97-pixel options and
+// the 400-pixel group headings. No additional artwork belongs to the mod.
+static void drawOptionLeather(Bitmap816* leather, Bitmap16Bit* screen,
+                              i32 dx, i32 dy, i32 sx, i32 sy, i32 w, i32 h)
+{
+    const bool drawn = leather && graphicsoptions::forEachLeatherTile(
+        {dx, dy, w, h}, sx, sy, leather->GetWidth(), leather->GetHeight(),
+        [&](graphicsoptions::Rect source, graphicsoptions::Rect destination) {
+            leather->Draw(source.x, source.y, source.width, source.height,
+                          screen, destination.x, destination.y, false);
+        });
+    if (!drawn)
+        screen->FillRect(dx, dy, w, h, static_cast<u16>(RGBto16(72, 49, 31)));
+}
+
+// A plain leather control with the native button's input/click sound and
+// font resources. Its skin is drawn into the exact same rectangle as its hit
+// area, rather than stretching or clipping a scenario-specific DEF sprite.
+// Persistent choice, hover, keyboard focus and native pressed state are
+// independent, so a selected option remains clickable and focusable.
+class TLeatherButton : public button {
+    std::string m_caption;
+    font* m_font;
+    font* m_small;
+    Bitmap816* m_leather;
+    bool m_chosen = false;
+    bool m_hovered = false;
+    bool m_focused = false;
+
+public:
+    TLeatherButton(graphicsoptions::Rect rect, i32 id, const char* caption)
+        : button(), m_caption(caption), m_font(ResourceManager::GetFont("medfont.fnt")),
+          m_small(ResourceManager::GetFont("smalfont.fnt")),
+          m_leather(ResourceManager::GetBitmap816("diboxbck.pcx"))
+    {
+        // The base button supplies mouse tracking, pressed/released messages,
+        // hotkeys and audio. No sprite is needed by our overridden Draw.
+        widget::initialize(rect.x, rect.y, rect.width, rect.height, id, widget::BUTTON);
+    }
+
+    ~TLeatherButton() override
+    {
+        ResourceManager::Dispose(m_font);
+        ResourceManager::Dispose(m_small);
+        ResourceManager::Dispose(m_leather);
+    }
+
+    void SetCaption(const char* caption) { m_caption = caption; }
+
+    bool SetVisual(bool chosen, bool hovered, bool focused)
+    {
+        const bool changed = chosen != m_chosen || hovered != m_hovered || focused != m_focused;
+        m_chosen = chosen;
+        m_hovered = hovered;
+        m_focused = focused;
+        return changed;
+    }
+
+    bool ContainsScreen(i32 sx, i32 sy) const
+    {
+        return graphicsoptions::Rect{x, y, width, height}.contains(sx - parentWindow->x, sy - parentWindow->y);
+    }
+
+    i32 GetRealWidth() const override { return width; }
+    i32 GetRealHeight() const override { return height; }
+
+    i32 Main(message& msg) override
+    {
+        // Generic icon/palette commands belong to sprite-backed buttons;
+        // this control has no sprite on which to perform those operations.
+        if (msg.id == MESSAGE_WIDGET && msg.codeY == id) {
+            switch (msg.codeX) {
+            case WIDGET_SET_TEXT:
+                SetCaption(reinterpret_cast<const char*>(msg.extra));
+                return MESSAGE_DISPATCH_CONSUME;
+            case WIDGET_SET_PALETTE:
+            case WIDGET_SET_ICON_NAME:
+            case WIDGET_SET_PLAYER_PALETTE_COLORS:
+                return MESSAGE_DISPATCH_CONSUME;
+            }
+        }
+        return button::Main(msg);
+    }
+
+    void Draw() const override
+    {
+        if (!(status & WIDGET_DRAWN))
+            return;
+        Bitmap16Bit* screen = gpWindowManager->screenBitmap;
+        const i32 dx = parentWindow->x + x;
+        const i32 dy = parentWindow->y + y;
+        const bool pressed = (status & WIDGET_SELECTED) != 0;
+        const bool disabled = (status & (WIDGET_DISABLED | WIDGET_DIMMED)) != 0;
+        const auto rgb = [](i32 r, i32 g, i32 b) { return static_cast<u16>(RGBto16(r, g, b)); };
+        const u16 edge = rgb(30, 20, 13);
+        const u16 highlight = rgb(143, 109, 73);
+        const u16 selectedEdge = rgb(241, 216, 166);
+        screen->FillRect(dx, dy, width, height, edge);
+        drawOptionLeather(m_leather, screen, dx + 1, dy + 1, x + 1, y + 1, width - 2, height - 2);
+        if (!m_chosen || pressed || disabled)
+            screen->Darken(dx + 1, dy + 1, width - 2, height - 2);
+        if ((!m_chosen && pressed) || disabled)
+            screen->Darken(dx + 1, dy + 1, width - 2, height - 2);
+        if (m_chosen && !disabled) {
+            screen->FrameRect(dx, dy, width, height, selectedEdge);
+            screen->FrameRect(dx + 1, dy + 1, width - 2, height - 2, selectedEdge);
+        } else {
+            screen->FillRect(dx + 1, dy + 1, width - 2, 1, highlight);
+            screen->FillRect(dx + 1, dy + 1, 1, height - 2, highlight);
+            if ((m_focused || m_hovered) && !disabled)
+                screen->FrameRect(dx + 2, dy + 2, width - 4, height - 4, highlight);
+        }
+        if (m_focused && m_chosen && !disabled)
+            screen->FrameRect(dx + 3, dy + 3, width - 6, height - 6, highlight);
+        const graphicsoptions::Rect caption = graphicsoptions::captionRect({dx, dy, width, height}, pressed);
+        font* captionFont = m_font->LongestLineWidth(m_caption.c_str()) <= caption.width
+                         && m_font->fs.height <= caption.height ? m_font : m_small;
+        const font::TColor color = disabled ? font::PRIMARY_DIM
+                                : m_chosen ? font::HEADING
+                                : m_hovered ? font::PRIMARY_HIGHLIGHT : font::PRIMARY;
+        captionFont->DrawBoundedString(m_caption.c_str(), screen,
+            caption.x, caption.y, caption.width, caption.height, color,
+            font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
+    }
+};
+
 namespace {
 
 using platform::GraphicsFilter;
+using namespace graphicsoptions;
 
 const char* graphicsFilterName(GraphicsFilter filter)
 {
@@ -61,23 +194,73 @@ const char* graphicsFilterName(GraphicsFilter filter)
     return language::Tr("graphics.filter.nearest");
 }
 
-// The selection is deliberately staged rather than previewed. Cancel and the
-// existing network/turn-expiry paths therefore never touch the renderer or
-// the saved setting. All art below is the game's ordinary dialog skin.
+const char* graphicsFilterHint(GraphicsFilter filter)
+{
+    switch (filter) {
+    case GraphicsFilter::Fsr: return language::Tr("graphics.hint.fsr");
+    case GraphicsFilter::PixelArt: return language::Tr("graphics.hint.pixel_art");
+    case GraphicsFilter::Linear: return language::Tr("graphics.hint.linear");
+    case GraphicsFilter::Nearest: return language::Tr("graphics.hint.nearest");
+    }
+    return language::Tr("graphics.hint.nearest");
+}
+
+const char* movieQualityCaption()
+{
+    if (!platform::graphicsSettingsAvailable())
+        return (*GameText)[GENERAL_TEXT_VIDEO_QUALITY];
+    const char* translated = language::Tr("graphics.movie_quality");
+    // Existing official language packs cannot contain the new port label.
+    // Keep their original localized movie-video label instead of switching
+    // one unrelated line in the old System Options to English.
+    if (language::Current() != 0 && strcmp(translated, language::English("graphics.movie_quality")) == 0)
+        return (*GameText)[GENERAL_TEXT_VIDEO_QUALITY];
+    return translated;
+}
+
+class TLeatherHeading : public textWidget {
+    Bitmap816* m_leather;
+public:
+    TLeatherHeading(Rect rect, const char* caption, const char* fontName)
+        : textWidget(rect.x, rect.y, rect.width, rect.height, caption, fontName,
+                     font::HEADING, NO_WIDGET_ID, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED),
+          m_leather(ResourceManager::GetBitmap816("diboxbck.pcx"))
+    {
+        status &= ~WIDGET_ACTIVE;
+    }
+
+    ~TLeatherHeading() override { ResourceManager::Dispose(m_leather); }
+
+    void Draw() const override
+    {
+        if (!(status & WIDGET_DRAWN))
+            return;
+        Bitmap16Bit* screen = gpWindowManager->screenBitmap;
+        const i32 dx = parentWindow->x + x;
+        const i32 dy = parentWindow->y + y;
+        drawOptionLeather(m_leather, screen, dx, dy, x, y, width, height);
+        screen->Darken(dx, dy, width, height);
+        screen->FrameRect(dx, dy, width, height, static_cast<u16>(RGBto16(132, 101, 71)));
+        textWidget::Draw();
+    }
+};
+
+// The two rows share exactly one layout and button primitive. The resolution
+// is staged, while the filter previews through the backend's reversible
+// transaction; every exit (including timeout/network abort) rolls back
+// unless the player expressly accepts it.
 class TGraphicsOptionsDialog : public TDialogBox {
-    static constexpr i32 dialogWidth = 384;
-    static constexpr i32 dialogHeight = HOMM3_WIDE_SCREEN ? 384 : 320;
-    static constexpr i32 firstFilter = 1000;
-    static constexpr i32 filterCount = 4;
-    static constexpr i32 widthButton = 1004;
-    static constexpr i32 widthPrevious = 1005;
-    static constexpr i32 widthNext = 1006;
-    static constexpr i32 widths[] = { 0, 800, 960, 1060 };
-    static constexpr i32 widthCount = sizeof(widths) / sizeof(widths[0]);
-    GraphicsFilter m_selected;
-    i32 m_widthIndex = 0;
-    textButton* m_widthButton = nullptr;
+    static constexpr i32 choices = optionCount;
+    platform::GraphicsFilterPreview& m_preview;
+    Selection m_state;
+    TLeatherButton* m_widthOptions[choices] = {};
+    TLeatherButton* m_filterOptions[choices] = {};
+    textWidget* m_widthHint = nullptr;
+    textWidget* m_filterHint = nullptr;
+    i32 m_hovered = -1;
+    bool m_keyboardFocus = false;
     bool m_accepted = false;
+    bool m_previewFailed = false;
 
     void add(widget* item)
     {
@@ -85,27 +268,75 @@ class TGraphicsOptionsDialog : public TDialogBox {
         AddWidget(item, APPEND_PRIORITY);
     }
 
-    void refreshSelection()
+    textWidget* addHint(Rect rect, const char* text)
     {
-        for (i32 index = 0; index < filterCount; ++index) {
-            const widget::ECommands selected = index == static_cast<i32>(m_selected)
-                ? widget::WIDGET_SET_STATUS : widget::WIDGET_CLEAR_STATUS;
-            GetWidget(firstFilter + index)->send_message(selected, widget::WIDGET_DIMMED_NODRAW);
+        textWidget* item = new textWidget(rect.x, rect.y, rect.width, rect.height, text,
+            "smalfont.fnt", font::PRIMARY, NO_WIDGET_ID,
+            font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
+        item->status &= ~widget::WIDGET_ACTIVE;
+        add(item);
+        return item;
+    }
+
+    void updateHints()
+    {
+        char description[256];
+        if (HOMM3_WIDE_SCREEN) {
+            if (m_state.widthIndex == 0) {
+                // Auto may choose a different source when the options close.
+                // While a fixed width is active, report the real current
+                // source explicitly rather than guessing Auto's future size.
+                const char* text = platform::graphicsWidthSetting() == 0
+                    ? language::Tr("graphics.width.auto_hint")
+                    : language::Tr("graphics.width.auto_current_hint");
+                language::FormatText(description, text, canvasWidth(), SCREEN_HEIGHT);
+            } else {
+                language::FormatText(description, language::Tr("graphics.width.selected_hint"),
+                                     widthChoices[m_state.widthIndex], SCREEN_HEIGHT);
+            }
+            m_widthHint->SetText(description);
+        } else {
+            m_widthHint->SetText(language::Tr("graphics.width.fixed"));
+        }
+        const auto selected = static_cast<GraphicsFilter>(m_state.filterIndex);
+        if (!m_preview.active() || m_previewFailed) {
+            m_filterHint->SetText(language::Tr("graphics.preview_failed"));
+        } else if (platform::effectiveGraphicsFilter() != selected) {
+            language::FormatText(description, language::Tr("graphics.current_fallback"),
+                                 graphicsFilterName(platform::effectiveGraphicsFilter()),
+                                 graphicsFilterName(selected));
+            m_filterHint->SetText(description);
+        } else {
+            m_filterHint->SetText(graphicsFilterHint(selected));
         }
     }
 
-    void refreshWidth()
+    bool refreshSelection()
     {
-        if (!m_widthButton)
-            return;
-        char text[128];
-        if (widths[m_widthIndex] == 0)
-            m_widthButton->SetText(language::Tr("graphics.width.auto"));
-        else {
-            language::FormatText(text, language::Tr("graphics.width.dimensions"),
-                                 widths[m_widthIndex], SCREEN_HEIGHT);
-            m_widthButton->SetText(text);
+        bool changed = false;
+        for (i32 index = 0; index < choices; ++index) {
+            changed |= m_widthOptions[index]->SetVisual(m_state.selected(true, index),
+                m_hovered == optionId(true, index), m_keyboardFocus && m_state.focused(true, index));
+            changed |= m_filterOptions[index]->SetVisual(m_state.selected(false, index),
+                m_hovered == optionId(false, index), m_keyboardFocus && m_state.focused(false, index));
         }
+        return changed;
+    }
+
+    void choose(bool widthRow, i32 index)
+    {
+        if (index < 0 || index >= choices || (widthRow && !HOMM3_WIDE_SCREEN))
+            return;
+        if (widthRow) {
+            m_state.activate(true, index);
+        } else if (m_preview.active()) {
+            m_previewFailed = !m_preview.preview(static_cast<GraphicsFilter>(index));
+            if (!m_previewFailed)
+                m_state.activate(false, index);
+        }
+        refreshSelection();
+        updateHints();
+        DrawWindow(true);
     }
 
     i32 finish(message& msg, bool accepted)
@@ -117,11 +348,21 @@ class TGraphicsOptionsDialog : public TDialogBox {
         return MESSAGE_DISPATCH_FORWARD;
     }
 
+    void addNativeButton(Rect rect, i32 id, const char* image, i32 hotkey)
+    {
+        // initialize, rather than button's image constructor, preserves this
+        // dialog's positions even when a language has other button placements.
+        button* action = new button();
+        action->initialize(rect.x, rect.y, rect.width, rect.height, id, image,
+                           button::eButtonNormal, button::eButtonSelected,
+                           false, hotkey, widget::BUTTON);
+        add(action);
+    }
+
 public:
-    TGraphicsOptionsDialog()
+    explicit TGraphicsOptionsDialog(platform::GraphicsFilterPreview& preview)
         : TDialogBox((SCREEN_WIDTH - dialogWidth) / 2, (SCREEN_HEIGHT - dialogHeight) / 2,
-                     dialogWidth, dialogHeight, SAVEBACK | DROP_SHADOW),
-          m_selected(platform::graphicsFilter())
+                     dialogWidth, dialogHeight, SAVEBACK | DROP_SHADOW), m_preview(preview)
     {
         // Like the normal dialog, color the frame for the local player.
         if (gpGame->GetLocalPlayer()) {
@@ -129,55 +370,47 @@ public:
                 BroadcastMessage(MESSAGE_WIDGET, widget::WIDGET_SET_PLAYER_PALETTE_COLORS,
                                  id, gpGame->GetLocalPlayerGamePos());
         }
-        const u32 centered = font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED;
-        add(new textWidget(20, 23, 344, 30, language::Tr("graphics.title"),
-                           "bigfont.fnt", font::HEADING, NO_WIDGET_ID, centered));
-        char description[256];
-        if (platform::graphicsFilter() == platform::effectiveGraphicsFilter()) {
-            language::FormatText(description, language::Tr("graphics.current"),
-                                 graphicsFilterName(platform::effectiveGraphicsFilter()));
-        } else {
-            language::FormatText(description, language::Tr("graphics.current_fallback"),
-                                 graphicsFilterName(platform::effectiveGraphicsFilter()),
-                                 graphicsFilterName(platform::graphicsFilter()));
-        }
-        add(new textWidget(20, 57, 344, 20, description, "medfont.fnt", font::PRIMARY,
-                           NO_WIDGET_ID, centered));
-        language::FormatText(description, language::Tr("graphics.source_resolution"),
-                             canvasWidth(), SCREEN_HEIGHT);
-        add(new textWidget(20, 81, 344, 20, description, "smalfont.fnt", font::PRIMARY,
-                           NO_WIDGET_ID, centered));
-
-        for (i32 index = 0; index < filterCount; ++index)
-            add(new textButton(92, 110 + 30 * index, 200, 20, firstFilter + index,
-                               "gspbutt.def", graphicsFilterName(static_cast<GraphicsFilter>(index)),
-                               "medfont.fnt", button::eButtonNormal, button::eButtonSelected,
-                               false, 0, widget::BUTTON, font::PRIMARY));
-        refreshSelection();
+        m_state.filterIndex = static_cast<i32>(platform::graphicsFilter());
+        m_state.widthIndex = HOMM3_WIDE_SCREEN ? 0 : 1;
         if (HOMM3_WIDE_SCREEN) {
             const i32 currentWidth = platform::graphicsWidthSetting();
-            for (i32 index = 0; index < widthCount; ++index)
-                if (currentWidth == widths[index])
-                    m_widthIndex = index;
-            add(new textWidget(20, 229, 344, 20, language::Tr("graphics.width.title"),
-                               "medfont.fnt", font::HEADING, NO_WIDGET_ID, centered));
-            m_widthButton = new textButton(92, 253, 200, 20, widthButton, "gspbutt.def",
-                                          "", "medfont.fnt", button::eButtonNormal,
-                                          button::eButtonSelected, false, 0,
-                                          widget::BUTTON, font::PRIMARY);
-            refreshWidth();
-            add(m_widthButton);
-            add(new button(74, 251, 11, 24, widthPrevious, "adoplfa.def"));
-            add(new button(299, 251, 11, 24, widthNext, "adoprta.def"));
-            add(new textWidget(20, 284, 344, 18, language::Tr("graphics.width.deferred"),
-                               "smalfont.fnt", font::PRIMARY, NO_WIDGET_ID, centered));
+            for (i32 index = 0; index < choices; ++index)
+                if (currentWidth == widthChoices[index])
+                    m_state.widthIndex = index;
         }
-        add(new button(110, dialogHeight - 60, DIALOG_BUTTON_WIDTH, DIALOG_BUTTON_HEIGHT,
-                       DIALOG_RETURN_OK, "iOkay.def", button::eButtonNormal,
-                       button::eButtonSelected, false, KEYCODE_ENTER));
-        add(new button(210, dialogHeight - 60, DIALOG_BUTTON_WIDTH, DIALOG_BUTTON_HEIGHT,
-                       DIALOG_RETURN_CANCEL, "iCancel.def", button::eButtonNormal,
-                       button::eButtonSelected, false, KEYCODE_ESCAPE));
+        m_state.focusWidth = HOMM3_WIDE_SCREEN;
+        m_state.focusIndex = m_state.focusWidth ? m_state.widthIndex : m_state.filterIndex;
+
+        add(new TLeatherHeading(title, language::Tr("graphics.title"), "bigfont.fnt"));
+        add(new TLeatherHeading(widthHeader, language::Tr("graphics.width.title"), "medfont.fnt"));
+        for (i32 index = 0; index < choices; ++index) {
+            char label[64];
+            const char* caption = language::Tr("graphics.width.auto");
+            if (widthChoices[index]) {
+                language::FormatText(label, language::Tr("graphics.width.dimensions"),
+                                     widthChoices[index], SCREEN_HEIGHT);
+                caption = label;
+            }
+            m_widthOptions[index] = new TLeatherButton(optionRect(true, index), optionId(true, index), caption);
+            add(m_widthOptions[index]);
+            if (!HOMM3_WIDE_SCREEN)
+                m_widthOptions[index]->enable(false);
+        }
+        m_widthHint = addHint(widthHint, "");
+
+        add(new TLeatherHeading(filterHeader, language::Tr("graphics.scaling.title"), "medfont.fnt"));
+        for (i32 index = 0; index < choices; ++index) {
+            m_filterOptions[index] = new TLeatherButton(optionRect(false, index), optionId(false, index),
+                graphicsFilterName(static_cast<GraphicsFilter>(index)));
+            add(m_filterOptions[index]);
+            if (!m_preview.active())
+                m_filterOptions[index]->enable(false);
+        }
+        m_filterHint = addHint(filterHint, "");
+        refreshSelection();
+        updateHints();
+        addNativeButton(ok, DIALOG_RETURN_OK, "iOkay.def", KEYCODE_ENTER);
+        addNativeButton(cancel, DIALOG_RETURN_CANCEL, "iCancel.def", KEYCODE_ESCAPE);
     }
 
     i32 handle_message(message& msg) override
@@ -195,27 +428,52 @@ public:
                     return finish(msg, false);
             }
         }
-        if (msg.id == MESSAGE_WIDGET && msg.codeX == widget::WIDGET_DESELECT) {
+        if (msg.id == MESSAGE_MOUSE_MOVE) {
+            i32 hovered = -1;
+            for (i32 index = 0; index < choices; ++index) {
+                if (m_widthOptions[index]->ContainsScreen(msg.mouseX, msg.mouseY))
+                    hovered = firstWidth + index;
+                if (m_filterOptions[index]->ContainsScreen(msg.mouseX, msg.mouseY))
+                    hovered = firstFilter + index;
+            }
+            if (hovered != m_hovered || m_keyboardFocus) {
+                m_hovered = hovered;
+                m_keyboardFocus = false;
+                if (refreshSelection())
+                    DrawWindow(true);
+            }
+        } else if (msg.id == MESSAGE_KEY_DOWN) {
+            i32 dx = 0, dy = 0;
+            switch (msg.codeX) {
+            case KEYCODE_LEFT: dx = -1; break;
+            case KEYCODE_RIGHT: dx = 1; break;
+            case KEYCODE_UP: dy = -1; break;
+            case KEYCODE_DOWN: dy = 1; break;
+            case KEYCODE_SPACE:
+                m_keyboardFocus = true;
+                choose(m_state.focusWidth, m_state.focusIndex);
+                break;
+            }
+            if (dx || dy) {
+                m_keyboardFocus = true;
+                m_state.moveFocus(dx, dy, HOMM3_WIDE_SCREEN);
+                if (refreshSelection())
+                    DrawWindow(true);
+            }
+        } else if (msg.id == MESSAGE_WIDGET && msg.codeX == widget::WIDGET_DESELECT) {
             if (msg.codeY == DIALOG_RETURN_OK || msg.codeY == DIALOG_RETURN_CANCEL)
                 return finish(msg, msg.codeY == DIALOG_RETURN_OK);
-            if (msg.codeY >= firstFilter && msg.codeY < firstFilter + filterCount) {
-                m_selected = static_cast<GraphicsFilter>(msg.codeY - firstFilter);
-                refreshSelection();
-                DrawWindow(true);
-            } else if (m_widthButton && (msg.codeY == widthButton || msg.codeY == widthPrevious
-                                        || msg.codeY == widthNext)) {
-                const i32 step = msg.codeY == widthPrevious ? widthCount - 1 : 1;
-                m_widthIndex = (m_widthIndex + step) % widthCount;
-                refreshWidth();
-                DrawWindow(true);
-            }
+            m_keyboardFocus = false;
+            if (msg.codeY >= firstFilter && msg.codeY < firstFilter + choices)
+                choose(false, msg.codeY - firstFilter);
+            else if (msg.codeY >= firstWidth && msg.codeY < firstWidth + choices)
+                choose(true, msg.codeY - firstWidth);
         }
         return MESSAGE_DISPATCH_CONSUME;
     }
 
     bool accepted() const { return m_accepted; }
-    GraphicsFilter selection() const { return m_selected; }
-    i32 widthSelection() const { return widths[m_widthIndex]; }
+    i32 widthSelection() const { return widthChoices[m_state.widthIndex]; }
 };
 
 } // namespace
@@ -326,9 +584,10 @@ TSystemOptionsWindow::TSystemOptionsWindow()
     Widgets.push_back(label(
         26, 188, 193, 20, GENERAL_TEXT_MAP_SCROLL_SPEED, "medfont.fnt",
         font::HEADING, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
-    Widgets.push_back(label(
-        26, 254, 193, 20, GENERAL_TEXT_VIDEO_QUALITY, "medfont.fnt",
-        font::HEADING, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
+    m_movieQualityLabel = new textWidget(26, 254, 193, 20, movieQualityCaption(), "medfont.fnt",
+        font::HEADING, NO_WIDGET_ID, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED);
+    m_movieQualityLabel->status &= ~widget::WIDGET_ACTIVE;
+    Widgets.push_back(m_movieQualityLabel);
     Widgets.push_back(label(
         26, 339, 193, 20, GENERAL_TEXT_MUSIC_VOLUME, "medfont.fnt",
         font::HEADING, font::CENTER_JUSTIFIED | font::VERT_CENTER_JUSTIFIED));
@@ -378,10 +637,8 @@ TSystemOptionsWindow::TSystemOptionsWindow()
 
     m_graphicsButton = NULL;
     if (platform::graphicsSettingsAvailable()) {
-        m_graphicsButton = new textButton(
-            301, 274, 108, 16, GRAPHICS_ID, "ovbutn3.def", "", "smalfont.fnt",
-            0, 1, false, 0, widget::BUTTON, font::PRIMARY);
-        ShowGraphicsMode();
+        m_graphicsButton = new TLeatherButton(graphicsoptions::mainButton, GRAPHICS_ID,
+                                               language::Tr("graphics.menu_button"));
         Widgets.push_back(m_graphicsButton);
     }
 
@@ -514,64 +771,56 @@ void TSystemOptionsWindow::ShowLanguage()
         it->first->SetText((*GameText)[it->second]);
     if (m_languageButton)
         m_languageButton->SetText(language::Name(language::Current()));
-    ShowGraphicsMode();
+    m_movieQualityLabel->SetText(movieQualityCaption());
+    if (m_graphicsButton)
+        m_graphicsButton->SetCaption(language::Tr("graphics.menu_button"));
     ReplaceBackground();
     DrawWindow(false);
     gpWindowManager->UpdateScreen();
 }
 
-void TSystemOptionsWindow::ShowGraphicsMode()
-{
-    if (!m_graphicsButton)
-        return;
-    char text[128];
-    language::FormatText(text, language::Tr("graphics.menu_button"),
-                         graphicsFilterName(platform::effectiveGraphicsFilter()));
-    m_graphicsButton->SetText(text);
-}
-
 void TSystemOptionsWindow::ShowGraphicsOptions()
 {
-    const GraphicsFilter before = platform::graphicsFilter();
     const i32 widthBefore = platform::graphicsWidthSetting();
     const i32 outerReturn = gpWindowManager->dialogReturn;
     const auto wasInDialog = gbInDialog;
-    GraphicsFilter selected = before;
     i32 widthSelected = widthBefore;
     bool accepted = false;
-    // Let the nested modal restore its backdrop before changing presentation.
+    platform::GraphicsFilterPreview preview;
     {
-        TGraphicsOptionsDialog graphics;
+        TGraphicsOptionsDialog graphics(preview);
         graphics.DoModal(false);
         accepted = graphics.accepted();
-        selected = graphics.selection();
         if (HOMM3_WIDE_SCREEN)
             widthSelected = graphics.widthSelection();
     }
     gbInDialog = wasInDialog;
     gpWindowManager->dialogReturn = outerReturn;
-    if (accepted && (selected != before || selected != platform::effectiveGraphicsFilter())) {
-        if (!platform::setGraphicsFilter(selected)) {
-            NormalDialog(language::Tr("graphics.change_failed"), NORMAL_DIALOG_DEFAULT);
-        } else if (platform::effectiveGraphicsFilter() != selected) {
-            char text[256];
-            language::FormatText(text, language::Tr("graphics.fallback"),
-                                 graphicsFilterName(platform::effectiveGraphicsFilter()));
-            NormalDialog(text, NORMAL_DIALOG_DEFAULT);
+    // The dialog's saved background is restored before commit/cancel. Even
+    // exceptions and network expiry automatically cancel the preview.
+    if (preview.active()) {
+        if (accepted) {
+            if (!preview.commit()) {
+                // A failed transaction normally restores itself. If the
+                // renderer was temporarily busy, also attempt explicit
+                // rollback before applying any deferred width preference.
+                if (preview.active())
+                    preview.cancel();
+                NormalDialog(language::Tr("graphics.change_failed"), NORMAL_DIALOG_DEFAULT);
+            }
+        } else if (!preview.cancel()) {
+            NormalDialog(language::Tr("graphics.restore_failed"), NORMAL_DIALOG_DEFAULT);
         }
-        // NormalDialog has its own return value; it must not close this one.
         gbInDialog = wasInDialog;
         gpWindowManager->dialogReturn = outerReturn;
     }
-    // The existing safe FitScreen path applies the new size only after the
-    // system options and any other modal window leave the adventure map.
-    if (accepted && widthSelected != widthBefore) {
+    // Width is still only a preference while modal windows cover the map.
+    if (graphicsoptions::shouldCommitWidth(accepted, widthBefore, widthSelected)) {
         if (!platform::setGraphicsWidthSetting(widthSelected))
             NormalDialog(language::Tr("graphics.width.change_failed"), NORMAL_DIALOG_DEFAULT);
         gbInDialog = wasInDialog;
         gpWindowManager->dialogReturn = outerReturn;
     }
-    ShowGraphicsMode();
     DrawWindow(true);
 }
 
@@ -624,6 +873,12 @@ void TSystemOptionsWindow::DoModal()
 // remembers that something changed during the entire dialog.
 i32 TSystemOptionsWindow::WindowHandler(message& msg)
 {
+    if (m_graphicsButton && msg.id == MESSAGE_MOUSE_MOVE
+        && m_graphicsButton->SetVisual(false, m_graphicsButton->ContainsScreen(msg.mouseX, msg.mouseY), false)) {
+        m_graphicsButton->Draw();
+        gpWindowManager->UpdateScreen(x + m_graphicsButton->x, y + m_graphicsButton->y,
+                                       m_graphicsButton->width, m_graphicsButton->height);
+    }
     i32 result = CAdvPopup::WindowHandler(msg);
     if (result)
         return result;

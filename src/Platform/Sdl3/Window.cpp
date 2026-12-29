@@ -291,6 +291,20 @@ bool g_exposed = true;
 #ifdef HOMM3_PIXEL_ART
 PixelArt* g_art = nullptr;  // draws in the texture's place, if there
 #endif
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+struct FilterPreviewState {
+    const GraphicsFilterPreview* owner = nullptr;
+    GraphicsFilter requested = GraphicsFilter::Nearest;
+    GraphicsFilter effective = GraphicsFilter::Nearest;
+    GraphicsFilter fallback = GraphicsFilter::Nearest;
+    SDL_ScaleMode sampling = SDL_SCALEMODE_NEAREST;
+    // The original shader and its cache stay alive until accept/cancel.
+    PixelArt* originalArt = nullptr;
+    bool held = false;
+    bool selected = false;
+};
+std::optional<FilterPreviewState> g_filterPreview;
+#endif
 std::uint64_t g_changedAt = 0;
 bool g_minimized = false;
 bool g_sdlVideo = false;
@@ -975,6 +989,11 @@ void shutdown()
             std::fclose(g_recording->plain);
         g_recording.reset();
     }
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (g_filterPreview && g_filterPreview->held)
+        destroyPixelArt(g_filterPreview->originalArt);
+    g_filterPreview.reset();
+#endif
 #ifdef HOMM3_PIXEL_ART
     destroyPixelArt(g_art);
     g_art = nullptr;
@@ -1019,42 +1038,65 @@ i32 marginFor(i32 windowWidth, i32 windowHeight)
 
 bool marginWaits()
 {
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    // FitScreen must not rebuild the source while a preview keeps the
+    // original source-sized shader. Preserve the wanted margin for later.
+    if (g_filterPreview)
+        return false;
+#endif
     return g_wantedMargin != g_margin;
 }
 
 namespace {
 
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
-void applyFilter()
+bool applyFilter(GraphicsFilter requested)
 {
     // SDL's software backend treats pixelart like nearest. Use truthful
     // linear fallback there, rather than claiming the unavailable filter.
     const char* rendererName = SDL_GetRendererName(g_renderer);
     const bool software = rendererName && std::strcmp(rendererName, "software") == 0;
-    g_fallbackFilter = g_pictureFilter == GraphicsFilter::Nearest ? GraphicsFilter::Nearest
-        : ((g_pictureFilter == GraphicsFilter::Linear || software) ? GraphicsFilter::Linear
-                                                                  : GraphicsFilter::PixelArt);
-    const SDL_ScaleMode fallback = g_fallbackFilter == GraphicsFilter::Nearest ? SDL_SCALEMODE_NEAREST
-        : (g_fallbackFilter == GraphicsFilter::Linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART);
-    SDL_SetTextureScaleMode(g_texture, fallback);
+    GraphicsFilter fallback = requested == GraphicsFilter::Nearest ? GraphicsFilter::Nearest
+        : ((requested == GraphicsFilter::Linear || software) ? GraphicsFilter::Linear
+                                                               : GraphicsFilter::PixelArt);
+    const SDL_ScaleMode sampling = fallback == GraphicsFilter::Nearest ? SDL_SCALEMODE_NEAREST
+        : (fallback == GraphicsFilter::Linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART);
+    if (!SDL_SetTextureScaleMode(g_texture, sampling)) {
+        // Drivers need not support SDL's pixelart mode. Choose an actual
+        // supported fallback before committing any runtime state.
+        if (fallback != GraphicsFilter::PixelArt)
+            return false;
+        if (SDL_SetTextureScaleMode(g_texture, SDL_SCALEMODE_LINEAR))
+            fallback = GraphicsFilter::Linear;
+        else if (SDL_SetTextureScaleMode(g_texture, SDL_SCALEMODE_NEAREST))
+            fallback = GraphicsFilter::Nearest;
+        else
+            return false;
+    }
+    PixelArt* next = nullptr;
+    GraphicsFilter effective = fallback;
+    if (requested == GraphicsFilter::Fsr) {
+        next = makePixelArt(g_renderer, width(), kHeight, PictureFilter::Fsr);
+        if (next)
+            effective = GraphicsFilter::Fsr;
+    }
+    if (!next && (requested == GraphicsFilter::Fsr || requested == GraphicsFilter::PixelArt)) {
+        next = makePixelArt(g_renderer, width(), kHeight, PictureFilter::PixelArt);
+        if (next)
+            effective = GraphicsFilter::PixelArt;
+    }
     destroyPixelArt(g_art);
-    g_art = nullptr;
-    g_effectiveFilter = g_fallbackFilter;
-    if (g_pictureFilter == GraphicsFilter::Fsr) {
-        g_art = makePixelArt(g_renderer, width(), kHeight, PictureFilter::Fsr);
-        if (g_art)
-            g_effectiveFilter = GraphicsFilter::Fsr;
-    }
-    if (!g_art && (g_pictureFilter == GraphicsFilter::Fsr || g_pictureFilter == GraphicsFilter::PixelArt)) {
-        g_art = makePixelArt(g_renderer, width(), kHeight, PictureFilter::PixelArt);
-        if (g_art)
-            g_effectiveFilter = GraphicsFilter::PixelArt;
-    }
+    g_art = next;
+    g_pictureFilter = requested;
+    g_fallbackFilter = fallback;
+    g_effectiveFilter = effective;
     host::log("picture scaling: %s (%s; requested %s)", filterName(g_effectiveFilter),
               g_art ? "shader" : "SDL texture", filterName(g_pictureFilter));
     g_dirty = true;
     g_exposed = true;
+    return true;
 }
+
 #endif
 
 void describePerformance()
@@ -1102,6 +1144,49 @@ void describePerformance()
     g_performanceContextDirty=false;
 }
 
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+bool canPreview()
+{
+    return g_renderer && g_texture && host::currentTask() == host::kMainTask;
+}
+
+bool restorePreview(FilterPreviewState& saved)
+{
+    if (!saved.held)
+        return true;
+    // No logical width adoption is allowed while the preview is active.
+    // Reuse the original shader instead of attempting to recreate a
+    // previously working (or previously failed/fallback) renderer.
+    if (!canPreview())
+        return false;
+    const bool flushed = SDL_FlushRenderer(g_renderer);
+    destroyPixelArt(g_art);
+    g_art = saved.originalArt;
+    saved.originalArt = nullptr;
+    saved.held = false;
+    g_pictureFilter = saved.requested;
+    g_effectiveFilter = saved.effective;
+    g_fallbackFilter = saved.fallback;
+    const bool sampled = SDL_SetTextureScaleMode(g_texture, saved.sampling);
+    if (!sampled) {
+        SDL_ScaleMode actual;
+        if (SDL_GetTextureScaleMode(g_texture, &actual)) {
+            g_fallbackFilter = actual == SDL_SCALEMODE_LINEAR ? GraphicsFilter::Linear
+                : (actual == SDL_SCALEMODE_PIXELART ? GraphicsFilter::PixelArt : GraphicsFilter::Nearest);
+            if (!g_art)
+                g_effectiveFilter = g_fallbackFilter;
+        }
+    }
+    g_dirty = true;
+    g_exposed = true;
+    g_performanceContextDirty = true;
+    // No allocation-heavy profiling in a rollback/destructor.
+    if (!flushed || !sampled)
+        host::log("could not fully restore graphics sampling: %s", SDL_GetError());
+    return flushed && sampled;
+}
+#endif
+
 // The texture as wide as the screen, in the middle of the window.
 bool showWidth()
 {
@@ -1116,7 +1201,10 @@ bool showWidth()
         return false;
     }
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
-    applyFilter();
+    if (!applyFilter(g_pictureFilter)) {
+        host::report("window", "cannot set picture sampling: %s", SDL_GetError());
+        return false;
+    }
 #else
     SDL_SetTextureScaleMode(g_texture, system::kWindow.scaling);
 #ifdef HOMM3_PIXEL_ART
@@ -1558,28 +1646,122 @@ platform::GraphicsFilter platform::effectiveGraphicsFilter()
 #endif
 }
 
-bool platform::setGraphicsFilter(GraphicsFilter filter)
+platform::GraphicsFilterPreview::GraphicsFilterPreview()
 {
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
-    if (!window::validFilter(filter) || !window::g_renderer || !window::g_texture
-        || host::currentTask() != host::kMainTask)
+    if (!window::canPreview() || window::g_filterPreview)
+        return;
+    SDL_ScaleMode sampling;
+    if (!SDL_GetTextureScaleMode(window::g_texture, &sampling))
+        return;
+    window::FilterPreviewState saved;
+    saved.owner = this;
+    saved.requested = window::g_pictureFilter;
+    saved.effective = window::g_effectiveFilter;
+    saved.fallback = window::g_fallbackFilter;
+    saved.sampling = sampling;
+    window::g_filterPreview = saved;
+#endif
+}
+
+platform::GraphicsFilterPreview::~GraphicsFilterPreview()
+{
+    if (active())
+        cancel();
+}
+
+bool platform::GraphicsFilterPreview::active() const
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    return window::g_filterPreview && window::g_filterPreview->owner == this;
+#else
+    return false;
+#endif
+}
+
+bool platform::GraphicsFilterPreview::preview(GraphicsFilter filter)
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!active() || !window::canPreview() || !window::validFilter(filter))
         return false;
+    auto& saved = *window::g_filterPreview;
+    if (filter == window::g_pictureFilter) {
+        saved.selected = true;
+        return true;
+    }
+    if (filter == saved.requested) {
+        const bool restored = window::restorePreview(saved);
+        if (restored)
+            saved.selected = true;
+        return restored;
+    }
     if (!SDL_FlushRenderer(window::g_renderer))
         return false;
-    window::g_pictureFilter = filter;
-    window::applyFilter();
-    window::describePerformance();
-    Settings key;
-    if (!window::g_replay && createSettings(window::kGraphicsKey, &key)) {
-        const i32 number = static_cast<i32>(filter);
-        writeNumber(key, "Picture filter", &number);
-        closeSettings(key);
+    const bool firstChange = !saved.held;
+    if (firstChange) {
+        saved.originalArt = window::g_art;
+        window::g_art = nullptr;
+        saved.held = true;
     }
+    if (!window::applyFilter(filter)) {
+        if (firstChange)
+            window::restorePreview(saved);
+        return false;
+    }
+    saved.selected = true;
+    window::describePerformance();
     return true;
 #else
     (void)filter;
     return false;
 #endif
+}
+
+bool platform::GraphicsFilterPreview::commit()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!active() || !window::canPreview())
+        return false;
+    if (!SDL_FlushRenderer(window::g_renderer)) {
+        cancel();
+        return false;
+    }
+    auto& saved = *window::g_filterPreview;
+    if (saved.selected && !window::g_replay) {
+        const i32 number = static_cast<i32>(window::g_pictureFilter);
+        if (!writeNumberChecked(window::kGraphicsKey, "Picture filter", &number)) {
+            cancel();
+            return false;
+        }
+    }
+    if (saved.held)
+        window::destroyPixelArt(saved.originalArt);
+    window::g_filterPreview.reset();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool platform::GraphicsFilterPreview::cancel()
+{
+#ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
+    if (!active())
+        return true;
+    if (!window::canPreview())
+        return false;
+    const bool restored = window::restorePreview(*window::g_filterPreview);
+    window::g_filterPreview.reset();
+    return restored;
+#else
+    return true;
+#endif
+}
+
+bool platform::setGraphicsFilter(GraphicsFilter filter)
+{
+    GraphicsFilterPreview preview;
+    return preview.preview(filter) && preview.commit();
 }
 
 
@@ -1602,7 +1784,7 @@ i32 platform::graphicsWidthSetting()
 bool platform::setGraphicsWidthSetting(i32 width)
 {
 #ifdef HOMM3_DESKTOP_GRAPHICS_FILTER
-    if (!window::validGraphicsWidth(width) || !window::g_renderer
+    if (!window::validGraphicsWidth(width) || !window::g_renderer || window::g_filterPreview
         || host::currentTask() != host::kMainTask)
         return false;
     i32 target = window::marginOfWidth(width);
@@ -1612,6 +1794,10 @@ bool platform::setGraphicsWidthSetting(i32 width)
             return false;
         target = window::marginFor(w, h);
     }
+    // Do not post a resize or change the requested value until the disk
+    // replacement has succeeded. Replay settings remain runtime-only.
+    if (!window::g_replay && !writeNumberChecked(window::kGraphicsKey, "Source width", &width))
+        return false;
     window::g_graphicsWidth = width;
     window::g_ignoreWidthOverride = true;
     if (!window::g_replay) {
@@ -1622,11 +1808,6 @@ bool platform::setGraphicsWidthSetting(i32 width)
         action.kind = ReplayAction::Kind::Screen;
         action.width = window::kGameWidth + 2 * target;
         window::hostInput(action);
-        Settings key;
-        if (createSettings(window::kGraphicsKey, &key)) {
-            writeNumber(key, "Source width", &width);
-            closeSettings(key);
-        }
     }
     return true;
 #else

@@ -45,6 +45,12 @@ target_include_directories(homm3_map_motion_tests PRIVATE "${PROJECT_SOURCE_DIR}
 homm3_port_cpp(homm3_map_motion_tests)
 add_test(NAME map_motion COMMAND homm3_map_motion_tests)
 
+# Graphics modal native layout and selection state, no retail assets needed.
+add_executable(homm3_graphics_options_tests graphics_options.cpp)
+target_include_directories(homm3_graphics_options_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+homm3_port_cpp(homm3_graphics_options_tests)
+add_test(NAME graphics_options COMMAND homm3_graphics_options_tests)
+
 add_executable(homm3_perf_report_tests perf_report.cpp)
 homm3_port_cpp(homm3_perf_report_tests)
 add_test(NAME perf_report COMMAND homm3_perf_report_tests)

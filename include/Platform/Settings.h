@@ -28,6 +28,10 @@ bool PLATFORM_CALL settingIsText(Settings settings, const char* name);
 
 // number points to the four bytes of the value.
 void PLATFORM_CALL writeNumber(Settings settings, const char* name, const void* number);
+// For reversible settings dialogs: atomically update a number, including
+// creating its key if necessary. On failure neither disk nor the in-memory
+// setting is changed; the caller handles the error and can roll back UI.
+bool PLATFORM_CALL writeNumberChecked(const char* path, const char* name, const void* number);
 void PLATFORM_CALL writeText(Settings settings, const char* name, const char* text, u32 size);
 
 }

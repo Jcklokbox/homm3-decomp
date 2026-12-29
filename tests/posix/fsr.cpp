@@ -219,6 +219,38 @@ void checkCache(SDL_Renderer* renderer, PixelArt& cached)
     std::printf("Incremental FSR: local/full/unchanged pixel output identical.\n");
 }
 
+// Graphics preview holds the original FSR object while the native SDL
+// texture path displays changed content. Reattaching it must not reuse a
+// stale final FBO: compare the entire framebuffer to a fresh reconstruction.
+void checkDormantPreview(SDL_Renderer* renderer, PixelArt& cached)
+{
+    const auto old = render(renderer,cached);
+    SDL_Texture* alternate = SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,
+        SDL_TEXTUREACCESS_STREAMING,sw,sh);
+    if (!alternate || !SDL_SetTextureScaleMode(alternate,SDL_SCALEMODE_LINEAR))
+        fail("alternate preview texture");
+    source[0] ^= 0xffff;
+    source[sw+1] ^= 0x07e0;
+    source[3*sw+3] ^= 0xf800;
+    if (!SDL_UpdateTexture(alternate,nullptr,source.data(),sw*2)
+        || !SDL_SetRenderDrawColor(renderer,0,0,0,255) || !SDL_RenderClear(renderer)
+        || !SDL_RenderTexture(renderer,alternate,nullptr,nullptr)
+        || !SDL_FlushRenderer(renderer))
+        fail("draw alternate preview");
+    SDL_DestroyTexture(alternate);
+    const auto restored = render(renderer,cached);
+    const i32 touched = lastFsrFilteredPixels(cached);
+    PixelArt* fresh = makePixelArt(renderer,sw,sh,PictureFilter::Fsr);
+    if (!fresh)
+        fail("fresh FSR after preview");
+    const auto expected = render(renderer,*fresh);
+    destroyPixelArt(fresh);
+    if (restored == old || restored != expected || touched <= 0)
+        fail("restored FSR cache contains stale preview pixels");
+    std::printf("FSR dormant preview: changed frame is byte-identical to fresh reconstruction.\n");
+}
+
+
 }
 
 int main()
@@ -269,6 +301,7 @@ int main()
     source[sw+2]=0xffff; source[3*sw+3]=0;
     check(renderer,*art);
     checkCache(renderer,*art);
+    checkDormantPreview(renderer,*art);
     destroyPixelArt(art);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
